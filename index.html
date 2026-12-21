@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>JaText</title>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#fff;--mute:#a3a3a3;--line:#ffffff1f;color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
+body{font:15px/1.5 Manrope,system-ui,sans-serif;color:var(--ink);background:#000;min-height:100dvh}
+body::before,body::after{content:"";position:fixed;border-radius:50%;z-index:-1}
+body::before{width:46vmax;height:46vmax;right:-12vmax;top:-18vmax;background:linear-gradient(200deg,#fff,#333 55%,#000 75%);filter:blur(30px);opacity:.55}
+body::after{width:34vmax;height:34vmax;left:-12vmax;bottom:-14vmax;background:linear-gradient(30deg,#000 20%,#777,#eee);filter:blur(40px);opacity:.4}
+.glass,#auth,aside,main{background:linear-gradient(145deg,#ffffff17,#ffffff06);backdrop-filter:blur(30px) saturate(1.2);-webkit-backdrop-filter:blur(30px) saturate(1.2);border:1px solid var(--line);box-shadow:inset 0 1px 0 #ffffff26,0 30px 80px #0009}
+input,button{font:inherit;color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:13px 18px;background:#ffffff0d}
+button{cursor:pointer;font-weight:700;transition:background .15s}
+button:hover{background:#ffffff1f}
+button:disabled{opacity:.5}
+.go,.go:hover{background:#fff;color:#000;border-color:#fff}
+.go:hover{background:#ddd}
+:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.screen{min-height:100dvh;display:flex;align-items:center;justify-content:center;gap:clamp(32px,8vw,110px);padding:32px;flex-wrap:wrap}
+h1{font-weight:800;letter-spacing:-.05em;line-height:1}
+.copy{display:flex;flex-direction:column;align-items:flex-start;gap:22px;max-width:480px}
+.copy h1{font-size:clamp(64px,11vw,124px)}
+.copy p{font-size:19px;color:var(--mute)}
+.copy .go{border-radius:99px;padding:16px 34px}
+.demo{width:min(330px,100%);border-radius:36px;padding:26px 18px;display:flex;flex-direction:column;gap:12px;transform:rotate(3deg)}
+#dash .glass{width:min(420px,100%);padding:36px;border-radius:28px;display:flex;flex-direction:column;gap:14px}
+#dash p{color:var(--mute)}
+#auth{width:min(400px,calc(100% - 32px));margin:0 auto;position:relative;top:7dvh;padding:36px 28px;border-radius:30px;display:flex;flex-direction:column;gap:12px}
+#auth h1{font-size:40px;text-align:center;margin-bottom:10px}
+#google{display:flex;justify-content:center;align-items:center;gap:10px}
+.or{display:flex;align-items:center;gap:12px;color:var(--mute);font-size:13px}
+.or::before,.or::after{content:"";flex:1;border-top:1px solid var(--line)}
+#app{height:100dvh;padding:14px;display:grid;grid-template-columns:310px 1fr;gap:14px}
+aside,main{display:flex;flex-direction:column;min-height:0;border-radius:24px;overflow:hidden}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding:14px;border-bottom:1px solid var(--line)}
+header button{padding:7px 12px;font-size:13px}
+#search{margin:12px}
+#people{overflow:auto;padding:0 12px}
+#people button{display:block;width:100%;text-align:left;border-color:transparent;background:none;margin-bottom:4px}
+#people button.on,#people button:hover{background:#ffffff1c}
+#log{flex:1;overflow:auto;padding:20px;display:flex;flex-direction:column;gap:8px}
+.m{max-width:75%;padding:10px 15px;border-radius:20px 20px 20px 6px;background:#ffffff1a;align-self:flex-start;white-space:pre-wrap;overflow-wrap:anywhere}
+.m.me{align-self:flex-end;background:#fff;color:#000;border-radius:20px 20px 6px 20px}
+.m small{display:block;font-size:11px;opacity:.55}
+#send{display:flex;gap:8px;padding:12px}
+#text{flex:1;min-width:0}
+#back{display:none}
+.note{color:var(--mute);padding:4px 14px;text-align:center}
+.err{color:#fff}
+@media(max-width:700px){#app{grid-template-columns:1fr}#app main,#app.chat aside{display:none}#app.chat main{display:flex}#back{display:block}.demo{transform:none}}
+</style>
+</head>
+<body>
+<section id="hero" class="screen">
+  <div class="copy">
+    <h1>JaText</h1>
+    <p>Just you, your people, and the conversation. Messages arrive the moment they’re sent.</p>
+    <button id="start" class="go" disabled>Get started</button>
+  </div>
+  <div class="demo glass" aria-hidden="true">
+    <div class="m">you up?</div>
+    <div class="m me">always. what’s going on</div>
+    <div class="m">come see this sky</div>
+    <div class="m me">on my way</div>
+  </div>
+</section>
+<section id="dash" class="screen" hidden>
+  <div class="glass">
+    <h2>Dashboard</h2>
+    <p>Your dashboard is coming soon.</p>
+    <button id="chat" class="go">Open messages</button>
+    <button id="home">Back to home</button>
+  </div>
+</section>
+<form id="auth" hidden>
+  <h1>JaText</h1>
+  <button type="button" id="google"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 10.2v3.9h5.5c-.5 2.400-2.500 3.700-5.500 3.700a5.800 5.800 0 1 1 0-11.600c1.500 0 2.800.5 3.800 1.400l2.900-2.900A10 10 0 1 0 12 22c5.800 0 9.600-4.100 9.600-9.800 0-.700-.1-1.400-.2-2z"/></svg>Continue with Google</button>
+  <div class="or">or use email</div>
+  <input id="username" placeholder="Username (to create an account)" autocomplete="username">
+  <input id="email" type="email" placeholder="Email" required autocomplete="email">
+  <input id="password" type="password" placeholder="Password" required minlength="6" autocomplete="current-password">
+  <button class="go" value="in">Log in</button>
+  <button value="up">Create account</button>
+  <p id="status" class="note" role="status"></p>
+</form>
+<div id="app" hidden>
+  <aside>
+    <header><strong id="myname"></strong><span><button id="toDash">Dashboard</button> <button id="out">Log out</button></span></header>
+    <input id="search" placeholder="Find people by username">
+    <div id="people"></div>
+  </aside>
+  <main>
+    <header><button id="back">Back</button><strong id="peer">Choose someone to text</strong><span></span></header>
+    <div id="log"></div>
+    <p id="fail" class="note err" role="alert"></p>
+    <form id="send" hidden><input id="text" placeholder="Message" maxlength="2000" autocomplete="off"><button class="go">Send</button></form>
+  </main>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.50.0/dist/umd/supabase.js"></script>
+<script>
+const SUPABASE_URL = "";
+const SUPABASE_KEY = ""; // publishable key only, never the secret key
+const $ = id => document.getElementById(id);
+let db, me, peer, channel, seen = new Set();
+const view = name => ["hero", "auth", "dash", "app"].forEach(id => $(id).hidden = id !== name);
+const ready = () => { $("start").disabled = false; $("start").textContent = me ? "Dashboard" : "Get started"; };
+$("google").onclick = async () => {
+  if (!db) return;
+  const { error } = await db.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.origin + location.pathname } });
+  if (error) $("status").textContent = error.message;
+};
+$("start").onclick = () => view(me ? "dash" : "auth");
+$("chat").onclick = () => view("app");
+$("toDash").onclick = () => view("dash");
+$("home").onclick = () => view("hero");
+
+if (!SUPABASE_URL || !SUPABASE_KEY) {
+  ready();
+  $("status").textContent = "Not connected yet: add your Supabase URL and publishable key in index.html.";
+} else {
+  db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  db.auth.onAuthStateChange((_e, session) => setTimeout(() => start(session?.user), 0));
+}
+
+$("auth").onsubmit = async e => {
+  e.preventDefault();
+  if (!db) return;
+  const email = $("email").value, password = $("password").value;
+  const username = $("username").value.trim().toLowerCase();
+  const signup = e.submitter?.value === "up";
+  if (signup && !/^[a-z0-9_]{3,20}$/.test(username))
+    return $("status").textContent = "Pick a username of 3–20 letters, numbers or _.";
+  $("status").textContent = "Working…";
+  const { data, error } = signup
+    ? await db.auth.signUp({ email, password, options: { data: { username } } })
+    : await db.auth.signInWithPassword({ email, password });
+  $("status").textContent = error
+    ? error.message + (signup ? " (the username may be taken)" : "")
+    : signup && !data.session ? "Check your email to confirm, then log in." : "";
+};
+
+async function start(user) {
+  if (user?.id === me?.id) return ready();
+  if (channel) db.removeChannel(channel);
+  me = user; peer = null; channel = null;
+  ready(); view("hero");
+  $("app").classList.remove("chat");
+  $("log").replaceChildren(); $("send").hidden = true;
+  $("peer").textContent = "Choose someone to text";
+  if (!me) return;
+  db.from("profiles").select("username").eq("id", me.id).single().then(r => $("myname").textContent = r.data?.username || "");
+  channel = db.channel("inbox")
+    .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, p => {
+      const m = p.new;
+      if (peer && [m.sender_id, m.recipient_id].includes(peer.id)) show(m);
+      else if (m.sender_id !== me.id) loadPeople();
+    })
+    .subscribe(s => { if (s === "SUBSCRIBED" && peer) history(); });
+  loadPeople();
+}
+
+async function loadPeople() {
+  const q = $("search").value.trim().toLowerCase();
+  let req = db.from("profiles").select().neq("id", me.id).order("username").limit(50);
+  if (q) req = req.ilike("username", `%${q}%`);
+  const { data, error } = await req;
+  $("fail").textContent = error?.message || "";
+  $("people").replaceChildren(...(data || []).map(p => {
+    const b = document.createElement("button");
+    b.textContent = p.username;
+    b.className = p.id === peer?.id ? "on" : "";
+    b.onclick = () => open(p);
+    return b;
+  }));
+  if (data && !data.length) $("people").textContent = q ? "No one by that name." : "No one else has signed up yet.";
+}
+
+function open(p) {
+  peer = p; seen = new Set();
+  $("peer").textContent = p.username;
+  $("log").replaceChildren();
+  $("send").hidden = false;
+  $("app").classList.add("chat");
+  loadPeople(); history();
+}
+
+async function history() {
+  const id = peer.id;
+  const { data, error } = await db.from("messages").select()
+    .or(`and(sender_id.eq.${me.id},recipient_id.eq.${id}),and(sender_id.eq.${id},recipient_id.eq.${me.id})`)
+    .order("id", { ascending: false }).limit(200);
+  if (peer?.id !== id) return;
+  $("fail").textContent = error?.message || "";
+  (data || []).reverse().forEach(show);
+}
+
+function show(m) {
+  if (seen.has(m.id)) return;
+  seen.add(m.id);
+  const d = document.createElement("div"), t = document.createElement("small");
+  d.className = "m" + (m.sender_id === me.id ? " me" : "");
+  d.textContent = m.body;
+  t.textContent = new Date(m.created_at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  d.append(t);
+  d.dataset.id = m.id;
+  const after = [...$("log").children].find(c => +c.dataset.id > m.id);
+  $("log").insertBefore(d, after || null);
+  $("log").scrollTop = $("log").scrollHeight;
+}
+
+$("send").onsubmit = async e => {
+  e.preventDefault();
+  const body = $("text").value.trim(), to = peer.id;
+  if (!body) return;
+  $("text").value = "";
+  const { data, error } = await db.from("messages").insert({ recipient_id: to, body }).select().single();
+  $("fail").textContent = error?.message || "";
+  if (error) $("text").value = body;
+  else if (peer?.id === to) show(data);
+};
+$("search").oninput = loadPeople;
+$("out").onclick = () => db.auth.signOut();
+$("back").onclick = () => $("app").classList.remove("chat");
+</script>
+</body>
+</html>
