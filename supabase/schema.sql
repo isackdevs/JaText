@@ -8,6 +8,9 @@ create table if not exists public.profiles (
   avatar_url text,
   username text,
   username_changed_at timestamptz,
+  bio text,
+  pronouns text,
+  banner_url text,
   created_at timestamptz not null default now()
 );
 
