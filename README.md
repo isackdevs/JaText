@@ -23,16 +23,15 @@ Liquid Glass look.
 
 ## Deploy (Cloudflare Pages)
 
-This app is full-stack Next.js (SSR auth + middleware), so the static preset
-does not work. In Pages: Settings > Builds
+The app builds as a static export, so the default settings work:
 
-- Framework preset: `Next.js`
-- Build command: `npx @cloudflare/next-on-pages@1`
-- Build output directory: `.vercel/output/static`
-- Environment variables (Production and Preview):
-  `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
-  `NODE_VERSION` = `20`
-- Functions > Compatibility flags: add `nodejs_compat` (Production + Preview)
+- Framework preset: `next-js-static` (or none)
+- Build command: `npx next build`
+- Build output directory: `out`
+
+Environment variables (set for Production **and** Preview, they are inlined at
+build time): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+Optionally set `NODE_VERSION` = `22`.
 
 ## Run
 

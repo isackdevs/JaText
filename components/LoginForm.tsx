@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { MessageCircle } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 
@@ -29,8 +30,16 @@ function GoogleIcon() {
 
 export default function LoginForm() {
   const supabase = useMemo(() => createClient(), []);
+  const router = useRouter();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Already signed in? Skip straight to the chats.
+  useEffect(() => {
+    supabase.auth.getUser().then(({ data }) => {
+      if (data.user) router.replace("/chats");
+    });
+  }, [supabase, router]);
 
   const signIn = async () => {
     setLoading(true);
