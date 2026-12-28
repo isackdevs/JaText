@@ -59,23 +59,27 @@ export default function LoginForm() {
   return (
     <div className="relative flex min-h-dvh items-center justify-center overflow-hidden px-4">
       <div className="pointer-events-none absolute inset-0">
-        <div className="absolute -left-24 -top-24 h-96 w-96 rounded-full bg-blue-300/30 blur-3xl" />
-        <div className="absolute bottom-0 right-0 h-[28rem] w-[28rem] rounded-full bg-cyan-200/40 blur-3xl" />
-        <div className="absolute -bottom-24 left-1/3 h-80 w-80 rounded-full bg-sky-200/30 blur-3xl" />
+        <div className="absolute -left-24 -top-24 h-96 w-96 rounded-full bg-blue-300/30 blur-3xl dark:bg-blue-500/10" />
+        <div className="absolute bottom-0 right-0 h-[28rem] w-[28rem] rounded-full bg-cyan-200/40 blur-3xl dark:bg-cyan-400/10" />
+        <div className="absolute -bottom-24 left-1/3 h-80 w-80 rounded-full bg-sky-200/30 blur-3xl dark:bg-sky-400/10" />
       </div>
 
-      <div className="relative z-10 w-full max-w-[380px] rounded-3xl border border-white/80 bg-white/65 px-8 py-10 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl">
+      <div className="relative z-10 w-full max-w-[380px] rounded-3xl border border-white/80 bg-white/65 px-8 py-10 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-white/[0.08]">
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.35)]">
           <MessageCircle size={26} />
         </div>
 
-        <h1 className="mt-4 text-2xl font-bold tracking-tight">JaText</h1>
-        <p className="mt-1 text-sm text-black/50">Minimal real-time texting.</p>
+        <h1 className="mt-4 text-2xl font-bold tracking-tight dark:text-white">
+          JaText
+        </h1>
+        <p className="mt-1 text-sm text-black/50 dark:text-white/50">
+          Minimal real-time texting.
+        </p>
 
         <button
           onClick={signIn}
           disabled={loading}
-          className="mt-8 flex h-11 w-full items-center justify-center gap-2.5 rounded-full border border-white/80 bg-white/80 text-[15px] font-medium text-[#1D1D1F] shadow-sm transition-colors hover:bg-white disabled:opacity-60"
+          className="mt-8 flex h-11 w-full items-center justify-center gap-2.5 rounded-full border border-white/80 bg-white/80 text-[15px] font-medium text-[#1D1D1F] shadow-sm transition-colors hover:bg-white disabled:opacity-60 dark:border-white/10 dark:bg-white/10 dark:text-white dark:hover:bg-white/15"
         >
           <GoogleIcon />
           {loading ? "Connecting..." : "Continue with Google"}
@@ -83,7 +87,7 @@ export default function LoginForm() {
 
         {error && <p className="mt-3 text-xs text-red-500">{error}</p>}
 
-        <p className="mt-6 text-[11px] text-black/35">
+        <p className="mt-6 text-[11px] text-black/35 dark:text-white/35">
           Sign in with your Google account to continue.
         </p>
       </div>

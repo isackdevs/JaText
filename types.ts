@@ -3,6 +3,7 @@ export interface Profile {
   full_name: string | null;
   email: string | null;
   avatar_url: string | null;
+  username?: string | null;
 }
 
 export interface UserInfo {
@@ -10,6 +11,8 @@ export interface UserInfo {
   full_name: string;
   email: string;
   avatar_url: string | null;
+  username: string | null;
+  username_changed_at: string | null;
 }
 
 export interface LastMessage {
@@ -32,4 +35,17 @@ export interface ChatMessage {
   created_at: string;
   conversation_id?: string;
   pending?: boolean;
+  failed?: boolean;
 }
+
+export interface FriendRequest {
+  id: string;
+  sender_id: string;
+  receiver_id: string;
+  status: string;
+  created_at: string;
+  sender?: Profile;
+  receiver?: Profile;
+}
+
+export type ThemePref = "light" | "dark" | "auto";

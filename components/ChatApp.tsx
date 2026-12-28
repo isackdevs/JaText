@@ -8,6 +8,8 @@ import Sidebar from "@/components/Sidebar";
 import ChatWindow from "@/components/ChatWindow";
 import type { ChatMessage, Conversation, Profile, UserInfo } from "@/types";
 
+const PROFILE_COLS = "id, full_name, email, avatar_url, username";
+
 function LoadingScreen() {
   return (
     <div className="flex h-dvh items-center justify-center">
@@ -25,11 +27,11 @@ function EmptyState() {
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.35)]">
           <MessageCircle size={26} />
         </div>
-        <div className="mt-4 text-[15px] font-semibold text-black/60">
+        <div className="mt-4 text-[15px] font-semibold text-black/60 dark:text-white/60">
           Your conversations
         </div>
-        <div className="mt-1 max-w-[240px] text-[13px] text-black/40">
-          Pick a chat on the left, or search for someone to start texting.
+        <div className="mt-1 max-w-[240px] text-[13px] text-black/40 dark:text-white/40">
+          Pick a chat on the left, or open People to add friends.
         </div>
       </div>
     </div>
@@ -43,6 +45,7 @@ export default function ChatApp() {
   const activeId = searchParams.get("c");
   const [user, setUser] = useState<UserInfo | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [requestCount, setRequestCount] = useState(0);
   const [ready, setReady] = useState(false);
 
   // Client-side auth guard + initial conversation load.
@@ -61,7 +64,7 @@ export default function ChatApp() {
       // Own profile (with a fallback for users created before the trigger).
       let { data: profile } = await supabase
         .from("profiles")
-        .select("id, full_name, email, avatar_url")
+        .select(`${PROFILE_COLS}, username_changed_at`)
         .eq("id", user.id)
         .maybeSingle();
 
@@ -72,6 +75,8 @@ export default function ChatApp() {
           full_name: meta.full_name ?? meta.name ?? "",
           email: user.email ?? "",
           avatar_url: meta.avatar_url ?? meta.picture ?? "",
+          username: null,
+          username_changed_at: null,
         };
         await supabase.from("profiles").upsert(fallback);
         profile = fallback;
@@ -100,12 +105,14 @@ export default function ChatApp() {
             .limit(500),
           supabase
             .from("profiles")
-            .select("id, full_name, email, avatar_url")
+            .select(PROFILE_COLS)
             .in(
               "id",
               Array.from(
                 new Set(
-                  rows.filter((r) => r.user_id !== user.id).map((r) => r.user_id)
+                  rows
+                    .filter((r) => r.user_id !== user.id)
+                    .map((r) => r.user_id)
                 )
               )
             ),
@@ -148,6 +155,7 @@ export default function ChatApp() {
               full_name: other?.full_name ?? null,
               email: other?.email ?? null,
               avatar_url: other?.avatar_url ?? null,
+              username: other?.username ?? null,
             },
             lastMessage: last ?? null,
           });
@@ -160,18 +168,28 @@ export default function ChatApp() {
         );
       }
 
+      const { count: pending } = await supabase
+        .from("friend_requests")
+        .select("id", { count: "exact", head: true })
+        .eq("receiver_id", user.id)
+        .eq("status", "pending");
+
       if (cancelled) return;
 
+      const p = profile as Record<string, string | null>;
       setUser({
         id: user.id,
         full_name:
-          profile.full_name ||
+          p.full_name ||
           (user.email ? user.email.split("@")[0] : "") ||
           "Me",
-        email: profile.email || user.email || "",
-        avatar_url: profile.avatar_url,
+        email: p.email || user.email || "",
+        avatar_url: p.avatar_url,
+        username: p.username ?? null,
+        username_changed_at: p.username_changed_at ?? null,
       });
       setConversations(loaded);
+      setRequestCount(pending ?? 0);
       setReady(true);
     };
 
@@ -220,6 +238,81 @@ export default function ChatApp() {
     };
   }, [supabase]);
 
+  // Profile updates propagate instantly to everyone: names, usernames, and
+  // avatars refresh live in chat rows, the header, and the footer.
+  useEffect(() => {
+    const channel = supabase
+      .channel("profiles-sync")
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "profiles" },
+        (payload) => {
+          const p = payload.new as Profile;
+          setUser((u) =>
+            u && u.id === p.id
+              ? {
+                  ...u,
+                  full_name: p.full_name ?? u.full_name,
+                  email: p.email ?? u.email,
+                  avatar_url: p.avatar_url,
+                  username: p.username ?? null,
+                }
+              : u
+          );
+          setConversations((prev) =>
+            prev.map((c) =>
+              c.other.id === p.id
+                ? {
+                    ...c,
+                    other: {
+                      id: p.id,
+                      full_name: p.full_name,
+                      email: p.email,
+                      avatar_url: p.avatar_url,
+                      username: p.username ?? null,
+                    },
+                  }
+                : c
+            )
+          );
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [supabase]);
+
+  // Incoming friend requests raise the badge live.
+  useEffect(() => {
+    if (!user) return;
+    const channel = supabase
+      .channel(`friend-requests-${user.id}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "friend_requests",
+          filter: `receiver_id=eq.${user.id}`,
+        },
+        () => {
+          supabase
+            .from("friend_requests")
+            .select("id", { count: "exact", head: true })
+            .eq("receiver_id", user.id)
+            .eq("status", "pending")
+            .then(({ count }) => setRequestCount(count ?? 0));
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [supabase, user]);
+
   const select = useCallback(
     (id: string | null) => {
       router.push(id ? `/chats?c=${id}` : "/chats", { scroll: false });
@@ -254,9 +347,9 @@ export default function ChatApp() {
   return (
     <div className="flex h-dvh overflow-hidden">
       <div className="pointer-events-none fixed inset-0">
-        <div className="absolute -left-32 -top-32 h-96 w-96 rounded-full bg-blue-300/25 blur-3xl" />
-        <div className="absolute right-0 top-1/3 h-[26rem] w-[26rem] rounded-full bg-cyan-200/25 blur-3xl" />
-        <div className="absolute -bottom-24 left-1/3 h-80 w-80 rounded-full bg-sky-200/25 blur-3xl" />
+        <div className="absolute -left-32 -top-32 h-96 w-96 rounded-full bg-blue-300/25 blur-3xl dark:bg-blue-500/10" />
+        <div className="absolute right-0 top-1/3 h-[26rem] w-[26rem] rounded-full bg-cyan-200/25 blur-3xl dark:bg-cyan-400/10" />
+        <div className="absolute -bottom-24 left-1/3 h-80 w-80 rounded-full bg-sky-200/25 blur-3xl dark:bg-sky-400/10" />
       </div>
 
       <Sidebar
@@ -264,6 +357,7 @@ export default function ChatApp() {
         conversations={conversations}
         activeId={activeId}
         mobileVisible={!activeId}
+        requestCount={requestCount}
         onSelect={(id) => select(id)}
         onCreate={onCreate}
         onProfileUpdated={(u) => setUser(u)}
