@@ -31,6 +31,16 @@ body {
   overscroll-behavior: none;
 }
 
+/* Paint the canvas under the status/nav areas too, so edge-to-edge (fullscreen)
+   never shows a stripe of the default white page background. */
+html {
+  background-color: #f1f5f9;
+}
+
+html.dark {
+  background-color: #0a0d12;
+}
+
 * {
   -webkit-tap-highlight-color: transparent;
 }

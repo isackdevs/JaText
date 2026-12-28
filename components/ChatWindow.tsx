@@ -275,7 +275,7 @@ export default function ChatWindow({
   return (
     <div className="relative h-full w-full animate-[jatext-fade-in_0.25s_ease-out] md:animate-[jatext-slide-in-right_0.3s_cubic-bezier(0.22,1,0.36,1)]">
       {/* Centered floating contact pill (iMessage style) */}
-      <header className="absolute inset-x-0 top-[max(1.5rem,env(safe-area-inset-top))] z-20 px-3">
+      <header className="absolute inset-x-0 top-[max(2.5rem,env(safe-area-inset-top))] z-20 px-3">
         <div className="relative mx-auto flex max-w-2xl justify-center">
           <button
             onClick={onBack}
