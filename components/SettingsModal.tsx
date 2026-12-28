@@ -147,7 +147,7 @@ export default function SettingsModal({
     <button
       key={id}
       onClick={() => pickTheme(id)}
-      className={`flex-1 rounded-full px-3 py-1.5 text-[13px] font-medium transition-colors ${
+      className={`flex-1 rounded-full px-3 py-1.5 text-[13px] font-medium transition-all duration-200 ${
         pref === id
           ? "bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-white shadow-[0_2px_8px_rgba(0,122,255,0.30)]"
           : "text-black/60 hover:bg-black/5 dark:text-white/60 dark:hover:bg-white/10"
@@ -205,7 +205,7 @@ export default function SettingsModal({
               setNameSaved(false);
             }}
             placeholder="Your name"
-            className="h-10 w-full rounded-2xl border border-black/5 bg-white/70 px-3.5 text-[14px] outline-none transition-colors placeholder:text-black/30 focus:border-[#007AFF]/40 dark:border-white/10 dark:bg-white/10 dark:placeholder:text-white/30"
+            className="h-10 w-full rounded-2xl border border-black/5 bg-white/70 px-3.5 text-[14px] text-[#1D1D1F] outline-none transition-colors placeholder:text-black/30 focus:border-[#007AFF]/40 dark:border-white/10 dark:bg-white/10 dark:text-white dark:placeholder:text-white/30"
           />
           <button
             onClick={saveName}
@@ -233,7 +233,7 @@ export default function SettingsModal({
               }
               placeholder="lowercase_letters_123"
               disabled={onCooldown}
-              className="h-10 w-full rounded-2xl border border-black/5 bg-white/70 px-3.5 text-[14px] outline-none transition-colors placeholder:text-black/30 focus:border-[#007AFF]/40 disabled:opacity-50 dark:border-white/10 dark:bg-white/10 dark:placeholder:text-white/30"
+              className="h-10 w-full rounded-2xl border border-black/5 bg-white/70 px-3.5 text-[14px] text-[#1D1D1F] outline-none transition-colors placeholder:text-black/30 focus:border-[#007AFF]/40 disabled:opacity-50 dark:border-white/10 dark:bg-white/10 dark:text-white dark:placeholder:text-white/30"
             />
           </div>
           {onCooldown ? (

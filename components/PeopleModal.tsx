@@ -182,7 +182,7 @@ export default function PeopleModal({
     <button
       key={id}
       onClick={() => setTab(id)}
-      className={`relative flex-1 rounded-full px-3 py-1.5 text-[13px] font-medium transition-colors ${
+      className={`relative flex-1 rounded-full px-3 py-1.5 text-[13px] font-medium transition-all duration-200 ${
         tab === id
           ? "bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-white shadow-[0_2px_8px_rgba(0,122,255,0.30)]"
           : "text-black/60 hover:bg-black/5 dark:text-white/60 dark:hover:bg-white/10"
@@ -201,7 +201,7 @@ export default function PeopleModal({
     <GlassModal title="People" onClose={onClose} width={440}>
       <div className="px-5 pt-1">
         {toast && (
-          <div className="mb-2 rounded-2xl bg-[#007AFF]/10 px-3.5 py-2 text-[13px] font-medium text-[#007AFF] dark:bg-[#007AFF]/20 dark:text-[#6EB8FF]">
+          <div className="mb-2 animate-[jatext-slide-up_0.25s_ease-out] rounded-2xl bg-[#007AFF]/10 px-3.5 py-2 text-[13px] font-medium text-[#007AFF] dark:bg-[#007AFF]/20 dark:text-[#6EB8FF]">
             {toast}
           </div>
         )}
@@ -212,7 +212,10 @@ export default function PeopleModal({
         </div>
       </div>
 
-      <div className="max-h-[360px] overflow-y-auto px-2.5 py-2.5">
+      <div
+        key={tab}
+        className="max-h-[360px] animate-[jatext-fade-in_0.2s_ease-out] overflow-y-auto px-2.5 py-2.5"
+      >
         {tab === "friends" && (
           <>
             {loading && (
@@ -265,7 +268,7 @@ export default function PeopleModal({
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Search by display name or @username"
-                  className="h-10 w-full rounded-full bg-black/5 pl-9 pr-3 text-[14px] outline-none transition-colors placeholder:text-black/35 focus:bg-black/10 dark:bg-white/10 dark:focus:bg-white/15"
+                  className="h-10 w-full rounded-full bg-black/5 pl-9 pr-3 text-[14px] text-[#1D1D1F] outline-none transition-colors placeholder:text-black/35 focus:bg-black/10 dark:bg-white/10 dark:text-white dark:placeholder:text-white/30 dark:focus:bg-white/15"
                 />
               </div>
             </div>
@@ -305,7 +308,7 @@ export default function PeopleModal({
                       onClick={() => sendRequest(p)}
                       disabled={busy === p.id}
                       title={`Add ${displayName(p)}`}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#007AFF] text-white shadow-[0_2px_8px_rgba(0,122,255,0.30)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#007AFF] text-white shadow-[0_2px_8px_rgba(0,122,255,0.30)] transition-transform duration-150 hover:scale-110 active:scale-90 disabled:opacity-50"
                     >
                       <Plus size={16} />
                     </button>
@@ -363,7 +366,7 @@ export default function PeopleModal({
                   onClick={() => respond(r, true)}
                   disabled={busy === r.id}
                   title="Accept"
-                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#007AFF] text-white shadow-[0_2px_8px_rgba(0,122,255,0.30)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#007AFF] text-white shadow-[0_2px_8px_rgba(0,122,255,0.30)] transition-transform duration-150 hover:scale-110 active:scale-90 disabled:opacity-50"
                 >
                   <Check size={16} />
                 </button>

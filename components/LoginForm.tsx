@@ -64,7 +64,7 @@ export default function LoginForm() {
         <div className="absolute -bottom-24 left-1/3 h-80 w-80 rounded-full bg-sky-200/30 blur-3xl dark:bg-sky-400/10" />
       </div>
 
-      <div className="relative z-10 w-full max-w-[380px] rounded-3xl border border-white/80 bg-white/65 px-8 py-10 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-white/[0.08]">
+      <div className="relative z-10 w-full max-w-[380px] rounded-3xl border border-white/80 bg-white/65 px-8 py-10 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-white/[0.08] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_32px_rgba(0,0,0,0.5)]">
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.35)]">
           <MessageCircle size={26} />
         </div>
