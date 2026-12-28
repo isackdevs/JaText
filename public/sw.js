@@ -5,7 +5,19 @@
 const CACHE_NAME = "jatext-runtime-v1";
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(self.skipWaiting());
+  event.waitUntil(
+    (async () => {
+      // Precache the shell so the app works offline even if the user goes
+      // offline right after installing.
+      const cache = await caches.open(CACHE_NAME);
+      try {
+        await cache.addAll(["/", "/manifest.json", "/icon-192.png", "/icon-512.png"]);
+      } catch (err) {
+        // Non-fatal: network-first will fill the cache during normal use.
+      }
+      await self.skipWaiting();
+    })()
+  );
 });
 
 self.addEventListener("activate", (event) => {
