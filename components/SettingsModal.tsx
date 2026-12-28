@@ -196,35 +196,6 @@ export default function SettingsModal({
               {uploading === "banner" ? "Uploading..." : "Change banner"}
             </span>
           </button>
-          <div className="absolute inset-x-0 -top-8 flex justify-center">
-            <div className="relative">
-              <Avatar
-                src={user.avatar_url}
-                name={user.full_name}
-                size={72}
-                className="ring-4 ring-white dark:ring-[#16181d]"
-              />
-              <button
-                onClick={() => avatarFileRef.current?.click()}
-                disabled={uploading !== null}
-                title="Change profile photo"
-                className="absolute -bottom-1 -right-1 flex h-8 w-8 items-center justify-center rounded-full bg-[#007AFF] text-white shadow-[0_2px_8px_rgba(0,122,255,0.35)] transition-transform duration-150 hover:scale-110 active:scale-90 disabled:opacity-60"
-              >
-                <Camera size={14} />
-              </button>
-            </div>
-          </div>
-          <input
-            ref={avatarFileRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) void uploadImage(f, "avatar", "avatar_url");
-              e.target.value = "";
-            }}
-          />
           <input
             ref={bannerFileRef}
             type="file"
@@ -238,7 +209,38 @@ export default function SettingsModal({
           />
         </div>
 
-        <div className="flex flex-col items-center px-5 pb-2 pt-10">
+        {/* Avatar overlaps the banner bottom edge, always centered */}
+        <div className="relative -mt-9 flex justify-center">
+          <div className="relative">
+            <Avatar
+              src={user.avatar_url}
+              name={user.full_name}
+              size={76}
+              className="ring-4 ring-white dark:ring-[#16181d]"
+            />
+            <button
+              onClick={() => avatarFileRef.current?.click()}
+              disabled={uploading !== null}
+              title="Change profile photo"
+              className="absolute -bottom-1 -right-1 flex h-8 w-8 items-center justify-center rounded-full bg-[#007AFF] text-white shadow-[0_2px_8px_rgba(0,122,255,0.35)] transition-transform duration-150 hover:scale-110 active:scale-90 disabled:opacity-60"
+            >
+              <Camera size={14} />
+            </button>
+          </div>
+          <input
+            ref={avatarFileRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void uploadImage(f, "avatar", "avatar_url");
+              e.target.value = "";
+            }}
+          />
+        </div>
+
+        <div className="flex flex-col items-center px-5 pb-2 pt-2.5">
           <div className="truncate text-[15px] font-semibold">
             {uploading === "avatar" ? "Uploading..." : user.email}
           </div>
