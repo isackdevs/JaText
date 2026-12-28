@@ -1,22 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ArrowLeft,
-  ArrowUp,
-  AudioLines,
-  ChevronRight,
-  Plus,
-  SquarePen,
-  Video,
-} from "lucide-react";
+import { ArrowLeft, ArrowUp, AudioLines, ChevronRight, Video } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import Avatar from "@/components/Avatar";
 import PeopleModal from "@/components/PeopleModal";
+import ProfileModal from "@/components/ProfileModal";
 import { dayLabel, handle, startOfLocal, timeShort } from "@/utils/format";
 import type { ChatMessage, Conversation, UserInfo } from "@/types";
 
 const THIRTY_MIN = 30 * 60 * 1000;
+const TYPING_INTERVAL_MS = 1800;
+const TYPING_VISIBLE_MS = 2600;
 
 function nameOf(p: { full_name?: string | null; email?: string | null }) {
   if (p.full_name && p.full_name.trim().length > 0) return p.full_name.trim();
@@ -42,15 +37,21 @@ export default function ChatWindow({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [text, setText] = useState("");
+  const [otherTyping, setOtherTyping] = useState(false);
   const [showPeople, setShowPeople] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
+  const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const typingSentAt = useRef(0);
+  const typingHideTimer = useRef<number | null>(null);
 
   // Load history once per conversation, then stream new messages live.
   useEffect(() => {
     let cancelled = false;
     setLoaded(false);
     setMessages([]);
+    setOtherTyping(false);
 
     const load = async () => {
       const { data } = await supabase
@@ -79,29 +80,53 @@ export default function ChatWindow({
         (payload) => {
           const m = payload.new as ChatMessage;
           setMessages((prev) => {
-            // Dedupe strictly by database id: identical consecutive texts
+            // Strict id-based reconciliation: identical consecutive texts
             // are separate rows and must all show.
-            if (prev.some((x) => x.id === m.id)) {
-              return prev.map((x) =>
-                x.id === m.id ? { ...x, pending: false } : x
-              );
-            }
-            return [...prev, m];
+            const idx = prev.findIndex(
+              (x) => x.id === m.id || x.real_id === m.id
+            );
+            if (idx === -1) return [...prev, { ...m, real_id: m.id }];
+            // Confirm the matching optimistic bubble without changing its
+            // React key (a key change would remount and replay the pop-in).
+            return prev.map((x) =>
+              x.id === m.id || x.real_id === m.id ? { ...x, pending: false } : x
+            );
           });
         }
       )
-      .subscribe();
+      // Typing indicator over realtime broadcast: no database writes.
+      .on("broadcast", { event: "typing" }, ({ payload }) => {
+        const p = payload as { user_id?: string };
+        if (!p || p.user_id === user.id) return;
+        setOtherTyping(true);
+        if (typingHideTimer.current) {
+          window.clearTimeout(typingHideTimer.current);
+        }
+        typingHideTimer.current = window.setTimeout(
+          () => setOtherTyping(false),
+          TYPING_VISIBLE_MS
+        );
+      })
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          channelRef.current = channel;
+        }
+      });
 
     return () => {
       cancelled = true;
+      channelRef.current = null;
+      if (typingHideTimer.current) {
+        window.clearTimeout(typingHideTimer.current);
+      }
       supabase.removeChannel(channel);
     };
-  }, [supabase, conversation.id]);
+  }, [supabase, conversation.id, user.id]);
 
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [messages, loaded]);
+  }, [messages, loaded, otherTyping]);
 
   const send = useCallback(
     async (contentOverride?: string) => {
@@ -112,8 +137,9 @@ export default function ChatWindow({
         if (taRef.current) taRef.current.style.height = "auto";
       }
 
+      const tempId = crypto.randomUUID();
       const temp: ChatMessage = {
-        id: crypto.randomUUID(),
+        id: tempId,
         sender_id: user.id,
         content,
         created_at: new Date().toISOString(),
@@ -121,8 +147,6 @@ export default function ChatWindow({
       };
       setMessages((prev) => [...prev, temp]);
 
-      // Ask Postgres for the inserted row and swap it in by identity, so
-      // repeated identical messages never collide.
       const { data, error } = await supabase
         .from("messages")
         .insert({
@@ -137,19 +161,34 @@ export default function ChatWindow({
         console.error("Send failed:", error.message);
         setMessages((prev) =>
           prev.map((m) =>
-            m.id === temp.id ? { ...m, pending: false, failed: true } : m
+            m.id === tempId ? { ...m, pending: false, failed: true } : m
           )
         );
         return;
       }
 
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === temp.id
-            ? ({ ...(data as ChatMessage), pending: false } as ChatMessage)
-            : m
-        )
-      );
+      const row = data as ChatMessage;
+      setMessages((prev) => {
+        // The realtime echo may have landed before the REST response. If so,
+        // drop the optimistic copy and keep the echo.
+        const echoLanded = prev.some(
+          (x) => x.id === row.id || x.real_id === row.id
+        );
+        if (echoLanded) {
+          return prev.filter((x) => x.id !== tempId);
+        }
+        // Otherwise confirm in place: same React key, no remount, no flicker.
+        return prev.map((x) =>
+          x.id === tempId
+            ? {
+                ...x,
+                real_id: row.id,
+                created_at: row.created_at,
+                pending: false,
+              }
+            : x
+        );
+      });
     },
     [text, conversation.id, user.id, supabase]
   );
@@ -171,6 +210,16 @@ export default function ChatWindow({
     const el = e.target;
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    // Throttled typing broadcast.
+    const now = Date.now();
+    if (channelRef.current && now - typingSentAt.current > TYPING_INTERVAL_MS) {
+      typingSentAt.current = now;
+      void channelRef.current.send({
+        type: "broadcast",
+        event: "typing",
+        payload: { user_id: user.id },
+      });
+    }
   };
 
   const dividerLabel = (prev: ChatMessage | undefined, cur: ChatMessage) => {
@@ -191,7 +240,7 @@ export default function ChatWindow({
   return (
     <div className="relative h-full w-full animate-[jatext-fade-in_0.25s_ease-out] md:animate-[jatext-slide-in-right_0.3s_cubic-bezier(0.22,1,0.36,1)]">
       {/* Centered floating contact pill (iMessage style) */}
-      <header className="absolute inset-x-0 top-3 z-20 px-3">
+      <header className="absolute inset-x-0 top-6 z-20 px-3">
         <div className="relative mx-auto flex max-w-2xl justify-center">
           <button
             onClick={onBack}
@@ -201,13 +250,6 @@ export default function ChatWindow({
             <ArrowLeft size={19} />
           </button>
           <button
-            onClick={() => setShowPeople(true)}
-            title="Add friends"
-            className={`${sideBtn} absolute left-0 top-0.5 hidden md:flex`}
-          >
-            <SquarePen size={18} />
-          </button>
-          <button
             title="Video calls coming soon"
             className={`${sideBtn} absolute right-0 top-0.5`}
           >
@@ -215,13 +257,23 @@ export default function ChatWindow({
           </button>
 
           <div className="flex animate-[jatext-slide-up_0.3s_ease-out] flex-col items-center">
-            <Avatar
-              src={other.avatar_url}
-              name={nameOf(other)}
-              size={44}
-              className="ring-[3px] ring-white/80 dark:ring-white/15"
-            />
-            <div className="z-10 -mt-2.5 flex items-center gap-1 rounded-full border border-black/5 bg-white/85 px-3 py-1 shadow-[0_4px_16px_rgba(0,0,0,0.10)] backdrop-blur-xl dark:border-white/10 dark:bg-[#1c1f24]/95">
+            <button
+              onClick={() => setShowProfile(true)}
+              title="View profile"
+              className="transition-transform duration-150 hover:scale-105 active:scale-95"
+            >
+              <Avatar
+                src={other.avatar_url}
+                name={nameOf(other)}
+                size={44}
+                className="ring-[3px] ring-white/80 dark:ring-white/15"
+              />
+            </button>
+            <button
+              onClick={() => setShowProfile(true)}
+              title="View profile"
+              className="z-10 -mt-2.5 flex items-center gap-1 rounded-full border border-black/5 bg-white/85 px-3 py-1 shadow-[0_4px_16px_rgba(0,0,0,0.10)] backdrop-blur-xl transition-transform duration-150 hover:scale-[1.03] active:scale-95 dark:border-white/10 dark:bg-[#1c1f24]/95"
+            >
               <span
                 title={handle(other)}
                 className="max-w-[180px] truncate text-[13px] font-semibold"
@@ -232,14 +284,14 @@ export default function ChatWindow({
                 size={13}
                 className="shrink-0 text-black/35 dark:text-white/35"
               />
-            </div>
+            </button>
           </div>
         </div>
       </header>
 
       <div
         ref={scrollRef}
-        className="absolute inset-0 overflow-y-auto px-4 pb-28 pt-24 md:px-8"
+        className="absolute inset-0 overflow-y-auto px-4 pb-28 pt-32 md:px-8"
       >
         {loaded && messages.length === 0 && (
           <div className="flex h-full animate-[jatext-fade-in_0.3s_ease-out] items-center justify-center">
@@ -316,6 +368,21 @@ export default function ChatWindow({
             </div>
           );
         })}
+
+        {/* Typing indicator */}
+        {otherTyping && loaded && (
+          <div className="mt-1 flex animate-[jatext-pop-in_0.2s_ease-out] justify-start">
+            <div className="flex items-center gap-1 rounded-2xl rounded-bl-sm border border-black/5 bg-white/85 px-4 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.05)] backdrop-blur-md dark:border-white/10 dark:bg-white/10">
+              {[0, 1, 2].map((i) => (
+                <span
+                  key={i}
+                  style={{ animationDelay: `${i * 0.18}s` }}
+                  className="h-2 w-2 animate-[jatext-typing_1.2s_ease-in-out_infinite] rounded-full bg-black/45 dark:bg-white/55"
+                />
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Centered liquid glass input pill (iMessage style) */}
@@ -333,7 +400,7 @@ export default function ChatWindow({
             title="Add friends"
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/5 text-black/55 transition-transform duration-150 hover:scale-105 active:scale-90 dark:bg-white/10 dark:text-white/60"
           >
-            <Plus size={18} />
+            <PlusIcon />
           </button>
           <textarea
             ref={taRef}
@@ -372,6 +439,31 @@ export default function ChatWindow({
           onOpenChat={onOpenChat}
         />
       )}
+
+      {showProfile && (
+        <ProfileModal
+          profile={other}
+          canMessage={false}
+          onClose={() => setShowProfile(false)}
+        />
+      )}
     </div>
+  );
+}
+
+function PlusIcon() {
+  return (
+    <svg
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M12 5v14M5 12h14" />
+    </svg>
   );
 }

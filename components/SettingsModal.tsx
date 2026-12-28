@@ -1,15 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Camera, LogOut } from "lucide-react";
+import { Camera, Image as ImageIcon, LogOut } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import Avatar from "@/components/Avatar";
 import GlassModal from "@/components/GlassModal";
-import {
-  applyTheme,
-  readThemePref,
-  THEME_KEY,
-} from "@/utils/theme";
+import { applyTheme, readThemePref, THEME_KEY } from "@/utils/theme";
 import type { ThemePref, UserInfo } from "@/types";
 
 const FIVE_DAYS_MS = 5 * 24 * 60 * 60 * 1000;
@@ -27,15 +23,18 @@ export default function SettingsModal({
 }) {
   const supabase = useMemo(() => createClient(), []);
   const [name, setName] = useState(user.full_name);
+  const [bio, setBio] = useState(user.bio ?? "");
+  const [pronouns, setPronouns] = useState(user.pronouns ?? "");
   const [usernameInput, setUsernameInput] = useState(user.username ?? "");
-  const [savingName, setSavingName] = useState(false);
-  const [nameSaved, setNameSaved] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileSaved, setProfileSaved] = useState(false);
   const [savingUsername, setSavingUsername] = useState(false);
   const [usernameError, setUsernameError] = useState<string | null>(null);
-  const [uploading, setUploading] = useState(false);
+  const [uploading, setUploading] = useState<"avatar" | "banner" | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [pref, setPref] = useState<ThemePref>("auto");
-  const fileRef = useRef<HTMLInputElement>(null);
+  const avatarFileRef = useRef<HTMLInputElement>(null);
+  const bannerFileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setPref(readThemePref());
@@ -50,8 +49,10 @@ export default function SettingsModal({
     return () => mq.removeEventListener("change", onChange);
   }, [pref]);
 
-  const dirtyName =
-    name.trim() !== user.full_name && name.trim().length > 0;
+  const dirty =
+    (name.trim() !== user.full_name && name.trim().length > 0) ||
+    bio.trim() !== (user.bio ?? "") ||
+    pronouns.trim() !== (user.pronouns ?? "");
 
   const changedAt = user.username_changed_at
     ? new Date(user.username_changed_at).getTime()
@@ -67,17 +68,26 @@ export default function SettingsModal({
       : `You can change your username again in ${hours} hour${hours === 1 ? "" : "s"}.`;
   })();
 
-  const saveName = async () => {
-    if (!dirtyName) return;
-    setSavingName(true);
+  const saveProfile = async () => {
+    if (!dirty) return;
+    setSavingProfile(true);
     await supabase
       .from("profiles")
-      .update({ full_name: name.trim() })
+      .update({
+        full_name: name.trim(),
+        bio: bio.trim() || null,
+        pronouns: pronouns.trim() || null,
+      })
       .eq("id", user.id);
-    setSavingName(false);
-    setNameSaved(true);
-    onUpdated({ ...user, full_name: name.trim() });
-    setTimeout(() => setNameSaved(false), 1500);
+    setSavingProfile(false);
+    setProfileSaved(true);
+    onUpdated({
+      ...user,
+      full_name: name.trim(),
+      bio: bio.trim() || null,
+      pronouns: pronouns.trim() || null,
+    });
+    setTimeout(() => setProfileSaved(false), 1500);
   };
 
   const saveUsername = async () => {
@@ -101,23 +111,27 @@ export default function SettingsModal({
     setUsernameError(null);
   };
 
-  const uploadAvatar = async (file: File) => {
+  const uploadImage = async (
+    file: File,
+    kind: "avatar" | "banner",
+    column: "avatar_url" | "banner_url"
+  ) => {
     if (!file.type.startsWith("image/")) {
-      setUsernameError("Choose an image file for your avatar.");
+      setUsernameError("Choose an image file.");
       return;
     }
     if (file.size > 4 * 1024 * 1024) {
-      setUsernameError("Avatar must be smaller than 4 MB.");
+      setUsernameError("Image must be smaller than 4 MB.");
       return;
     }
-    setUploading(true);
+    setUploading(kind);
     setUsernameError(null);
-    const path = `${user.id}/avatar`;
+    const path = `${user.id}/${kind}`;
     const { error } = await supabase.storage
       .from("avatars")
       .upload(path, file, { upsert: true, contentType: file.type });
     if (error) {
-      setUploading(false);
+      setUploading(null);
       setUsernameError(error.message);
       return;
     }
@@ -125,10 +139,10 @@ export default function SettingsModal({
     const freshUrl = `${data.publicUrl}?v=${Date.now()}`;
     await supabase
       .from("profiles")
-      .update({ avatar_url: freshUrl })
+      .update({ [column]: freshUrl })
       .eq("id", user.id);
-    setUploading(false);
-    onUpdated({ ...user, avatar_url: freshUrl });
+    setUploading(null);
+    onUpdated({ ...user, [column]: freshUrl });
   };
 
   const pickTheme = (next: ThemePref) => {
@@ -160,31 +174,73 @@ export default function SettingsModal({
   return (
     <GlassModal title="Settings" onClose={onClose} width={380}>
       <div className="max-h-[70vh] overflow-y-auto">
-        <div className="flex flex-col items-center px-5 pb-4 pt-2">
-          <div className="relative">
-            <Avatar src={user.avatar_url} name={user.full_name} size={72} />
-            <button
-              onClick={() => fileRef.current?.click()}
-              disabled={uploading}
-              title="Change profile photo"
-              className="absolute -bottom-1 -right-1 flex h-8 w-8 items-center justify-center rounded-full bg-[#007AFF] text-white shadow-[0_2px_8px_rgba(0,122,255,0.35)] transition-opacity hover:opacity-90 disabled:opacity-60"
-            >
-              <Camera size={14} />
-            </button>
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void uploadAvatar(f);
-                e.target.value = "";
-              }}
-            />
+        {/* Banner + avatar */}
+        <div className="relative">
+          <button
+            onClick={() => bannerFileRef.current?.click()}
+            disabled={uploading !== null}
+            title="Change banner"
+            className="group relative block h-24 w-full overflow-hidden bg-gradient-to-br from-[#1A88FF] to-[#0055CC]"
+          >
+            {user.banner_url && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={user.banner_url}
+                alt=""
+                referrerPolicy="no-referrer"
+                className="h-24 w-full object-cover"
+              />
+            )}
+            <span className="absolute inset-0 flex items-center justify-center gap-1.5 bg-black/0 text-[12px] font-medium text-white/0 transition-all duration-200 group-hover:bg-black/25 group-hover:text-white">
+              <ImageIcon size={14} />
+              {uploading === "banner" ? "Uploading..." : "Change banner"}
+            </span>
+          </button>
+          <div className="absolute inset-x-0 -top-8 flex justify-center">
+            <div className="relative">
+              <Avatar
+                src={user.avatar_url}
+                name={user.full_name}
+                size={72}
+                className="ring-4 ring-white dark:ring-[#16181d]"
+              />
+              <button
+                onClick={() => avatarFileRef.current?.click()}
+                disabled={uploading !== null}
+                title="Change profile photo"
+                className="absolute -bottom-1 -right-1 flex h-8 w-8 items-center justify-center rounded-full bg-[#007AFF] text-white shadow-[0_2px_8px_rgba(0,122,255,0.35)] transition-transform duration-150 hover:scale-110 active:scale-90 disabled:opacity-60"
+              >
+                <Camera size={14} />
+              </button>
+            </div>
           </div>
-          <div className="mt-2.5 truncate text-[15px] font-semibold">
-            {uploading ? "Uploading..." : user.email}
+          <input
+            ref={avatarFileRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void uploadImage(f, "avatar", "avatar_url");
+              e.target.value = "";
+            }}
+          />
+          <input
+            ref={bannerFileRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void uploadImage(f, "banner", "banner_url");
+              e.target.value = "";
+            }}
+          />
+        </div>
+
+        <div className="flex flex-col items-center px-5 pb-2 pt-10">
+          <div className="truncate text-[15px] font-semibold">
+            {uploading === "avatar" ? "Uploading..." : user.email}
           </div>
         </div>
 
@@ -202,34 +258,68 @@ export default function SettingsModal({
             value={name}
             onChange={(e) => {
               setName(e.target.value);
-              setNameSaved(false);
+              setProfileSaved(false);
             }}
             placeholder="Your name"
             className="h-10 w-full rounded-2xl border border-black/5 bg-white/70 px-3.5 text-[14px] text-[#1D1D1F] outline-none transition-colors placeholder:text-black/30 focus:border-[#007AFF]/40 dark:border-white/10 dark:bg-white/10 dark:text-white dark:placeholder:text-white/30"
           />
+
+          <label className="mb-1.5 mt-3 block text-[12px] font-medium text-black/50 dark:text-white/50">
+            Pronouns
+          </label>
+          <input
+            value={pronouns}
+            onChange={(e) => {
+              setPronouns(e.target.value);
+              setProfileSaved(false);
+            }}
+            placeholder="they / them, she / her, he / him..."
+            maxLength={40}
+            className="h-10 w-full rounded-2xl border border-black/5 bg-white/70 px-3.5 text-[14px] text-[#1D1D1F] outline-none transition-colors placeholder:text-black/30 focus:border-[#007AFF]/40 dark:border-white/10 dark:bg-white/10 dark:text-white dark:placeholder:text-white/30"
+          />
+
+          <label className="mb-1.5 mt-3 block text-[12px] font-medium text-black/50 dark:text-white/50">
+            Bio
+          </label>
+          <textarea
+            value={bio}
+            onChange={(e) => {
+              setBio(e.target.value);
+              setProfileSaved(false);
+            }}
+            placeholder="A little about you"
+            rows={3}
+            maxLength={200}
+            className="w-full resize-none rounded-2xl border border-black/5 bg-white/70 px-3.5 py-2.5 text-[14px] text-[#1D1D1F] outline-none transition-colors placeholder:text-black/30 focus:border-[#007AFF]/40 dark:border-white/10 dark:bg-white/10 dark:text-white dark:placeholder:text-white/30"
+          />
+          <div className="mt-0.5 text-right text-[11px] text-black/30 dark:text-white/30">
+            {bio.length}/200
+          </div>
+
           <button
-            onClick={saveName}
-            disabled={!dirtyName || savingName}
-            className="mt-2 h-10 w-full rounded-full bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-[14px] font-medium text-white shadow-[0_2px_10px_rgba(0,122,255,0.30)] transition-opacity disabled:opacity-40"
+            onClick={saveProfile}
+            disabled={!dirty || savingProfile}
+            className="mt-1.5 h-10 w-full rounded-full bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-[14px] font-medium text-white shadow-[0_2px_10px_rgba(0,122,255,0.30)] transition-all duration-150 hover:scale-[1.01] active:scale-95 disabled:opacity-40"
           >
-            {savingName
-              ? "Saving..."
-              : nameSaved
-                ? "Saved"
-                : "Save name"}
+            {savingProfile ? "Saving..." : profileSaved ? "Saved" : "Save profile"}
           </button>
         </div>
 
         <div className="px-5 pb-1 pt-3">
           <label className="mb-1.5 block text-[12px] font-medium text-black/50 dark:text-white/50">
-            Username {user.username ? "(current: @" + user.username + ")" : "(not set yet)"}
+            Username{" "}
+            {user.username
+              ? "(current: @" + user.username + ")"
+              : "(not set yet)"}
           </label>
           <div className="flex items-center gap-1.5">
             <span className="text-[14px] text-black/40 dark:text-white/40">@</span>
             <input
               value={usernameInput}
               onChange={(e) =>
-                setUsernameInput(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ""))
+                setUsernameInput(
+                  e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, "")
+                )
               }
               placeholder="lowercase_letters_123"
               disabled={onCooldown}
@@ -248,7 +338,7 @@ export default function SettingsModal({
                 usernameInput.trim().length === 0 ||
                 usernameInput.trim() === (user.username ?? "")
               }
-              className="mt-2 h-10 w-full rounded-full bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-[14px] font-medium text-white shadow-[0_2px_10px_rgba(0,122,255,0.30)] transition-opacity disabled:opacity-40"
+              className="mt-2 h-10 w-full rounded-full bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-[14px] font-medium text-white shadow-[0_2px_10px_rgba(0,122,255,0.30)] transition-all duration-150 hover:scale-[1.01] active:scale-95 disabled:opacity-40"
             >
               {savingUsername
                 ? "Saving..."
@@ -274,7 +364,7 @@ export default function SettingsModal({
           <button
             onClick={signOut}
             disabled={signingOut}
-            className="flex h-11 w-full items-center justify-center gap-2 rounded-full border border-red-500/20 bg-red-500/10 text-[14px] font-medium text-red-600 transition-colors hover:bg-red-500/15 disabled:opacity-60 dark:text-red-400"
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-full border border-red-500/20 bg-red-500/10 text-[14px] font-medium text-red-600 transition-all duration-150 hover:scale-[1.01] active:scale-95 disabled:opacity-60 dark:text-red-400"
           >
             <LogOut size={16} />
             {signingOut ? "Signing out..." : "Sign out"}

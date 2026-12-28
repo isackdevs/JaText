@@ -8,7 +8,8 @@ import Sidebar from "@/components/Sidebar";
 import ChatWindow from "@/components/ChatWindow";
 import type { ChatMessage, Conversation, Profile, UserInfo } from "@/types";
 
-const PROFILE_COLS = "id, full_name, email, avatar_url, username";
+const PROFILE_COLS =
+  "id, full_name, email, avatar_url, username, bio, pronouns, banner_url";
 
 function LoadingScreen() {
   return (
@@ -77,6 +78,9 @@ export default function ChatApp() {
           avatar_url: meta.avatar_url ?? meta.picture ?? "",
           username: null,
           username_changed_at: null,
+          bio: null,
+          pronouns: null,
+          banner_url: null,
         };
         await supabase.from("profiles").upsert(fallback);
         profile = fallback;
@@ -156,6 +160,9 @@ export default function ChatApp() {
               email: other?.email ?? null,
               avatar_url: other?.avatar_url ?? null,
               username: other?.username ?? null,
+              bio: other?.bio ?? null,
+              pronouns: other?.pronouns ?? null,
+              banner_url: other?.banner_url ?? null,
             },
             lastMessage: last ?? null,
           });
@@ -187,6 +194,9 @@ export default function ChatApp() {
         avatar_url: p.avatar_url,
         username: p.username ?? null,
         username_changed_at: p.username_changed_at ?? null,
+        bio: p.bio ?? null,
+        pronouns: p.pronouns ?? null,
+        banner_url: p.banner_url ?? null,
       });
       setConversations(loaded);
       setRequestCount(pending ?? 0);
@@ -256,6 +266,9 @@ export default function ChatApp() {
                   email: p.email ?? u.email,
                   avatar_url: p.avatar_url,
                   username: p.username ?? null,
+                  bio: p.bio ?? null,
+                  pronouns: p.pronouns ?? null,
+                  banner_url: p.banner_url ?? null,
                 }
               : u
           );
@@ -270,6 +283,9 @@ export default function ChatApp() {
                       email: p.email,
                       avatar_url: p.avatar_url,
                       username: p.username ?? null,
+                      bio: p.bio ?? null,
+                      pronouns: p.pronouns ?? null,
+                      banner_url: p.banner_url ?? null,
                     },
                   }
                 : c

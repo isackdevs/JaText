@@ -4,6 +4,9 @@ export interface Profile {
   email: string | null;
   avatar_url: string | null;
   username?: string | null;
+  bio?: string | null;
+  pronouns?: string | null;
+  banner_url?: string | null;
 }
 
 export interface UserInfo {
@@ -13,6 +16,9 @@ export interface UserInfo {
   avatar_url: string | null;
   username: string | null;
   username_changed_at: string | null;
+  bio: string | null;
+  pronouns: string | null;
+  banner_url: string | null;
 }
 
 export interface LastMessage {
@@ -30,6 +36,8 @@ export interface Conversation {
 
 export interface ChatMessage {
   id: string;
+  /** Database id, kept alongside the stable optimistic key. */
+  real_id?: string;
   sender_id: string;
   content: string;
   created_at: string;
