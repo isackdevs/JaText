@@ -4,6 +4,7 @@ import { createClient } from "@/utils/supabase/server";
 import ChatApp from "@/components/ChatApp";
 import type { Conversation, UserInfo } from "@/types";
 
+export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
 export default async function ChatsPage() {

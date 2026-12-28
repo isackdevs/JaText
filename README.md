@@ -21,6 +21,19 @@ Liquid Glass look.
 4. Add your app origin (for example `http://localhost:3000`) to
    Authentication > URL Configuration > Redirect URLs.
 
+## Deploy (Cloudflare Pages)
+
+This app is full-stack Next.js (SSR auth + middleware), so the static preset
+does not work. In Pages: Settings > Builds
+
+- Framework preset: `Next.js`
+- Build command: `npx @cloudflare/next-on-pages@1`
+- Build output directory: `.vercel/output/static`
+- Environment variables (Production and Preview):
+  `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
+  `NODE_VERSION` = `20`
+- Functions > Compatibility flags: add `nodejs_compat` (Production + Preview)
+
 ## Run
 
 ```
