@@ -219,7 +219,7 @@ export default function PeopleModal({
 
           <div
             key={tab}
-            className="max-h-[360px] animate-[jatext-fade-in_0.2s_ease-out] overflow-y-auto px-2.5 py-2.5"
+            className="max-h-[360px] animate-[jatext-fade-in_0.2s_ease-out] overscroll-contain overflow-y-auto px-2.5 py-2.5"
           >
             {tab === "friends" && (
               <>

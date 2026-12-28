@@ -24,7 +24,7 @@ export default function ProfileModal({
   return (
     <GlassModal title="Profile" onClose={onClose} width={480}>
       {(close) => (
-        <div className="max-h-[76vh] overflow-y-auto">
+        <div className="max-h-[76vh] overscroll-contain overflow-y-auto">
           {/* Banner */}
           <div className="h-32 w-full bg-gradient-to-br from-[#1A88FF] to-[#0055CC]">
             {profile.banner_url && (

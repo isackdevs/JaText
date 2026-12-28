@@ -81,7 +81,7 @@ export default function Sidebar({
         </button>
       </div>
 
-      <div className="flex-1 space-y-0.5 overflow-y-auto px-2.5 py-2">
+      <div className="flex-1 overscroll-contain space-y-0.5 overflow-y-auto px-2.5 py-2">
         {filteredConversations.map((c) => {
           const active = c.id === activeId;
           return (

@@ -17,8 +17,17 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#f1f5f9",
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
   viewportFit: "cover",
+  // The keyboard shrinks the page so the fixed input pill rises above it,
+  // instead of Chrome panning the whole document (the default resizes-visual).
+  interactiveWidget: "resizes-content",
+  // Dark by default so the TWA status bar matches; applyTheme() keeps the
+  // meta tag in sync with the active in-app theme.
+  themeColor: "#0a0d12",
 };
 
 export default function RootLayout({

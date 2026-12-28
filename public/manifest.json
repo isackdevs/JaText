@@ -10,8 +10,8 @@
   "orientation": "portrait",
   "lang": "en",
   "dir": "ltr",
-  "background_color": "#f1f5f9",
-  "theme_color": "#f1f5f9",
+  "background_color": "#0a0d12",
+  "theme_color": "#0a0d12",
   "categories": ["social", "communication"],
   "prefer_related_applications": false,
   "icons": [

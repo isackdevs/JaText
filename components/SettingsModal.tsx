@@ -173,7 +173,7 @@ export default function SettingsModal({
 
   return (
     <GlassModal title="Settings" onClose={onClose} width={380}>
-      <div className="max-h-[70vh] overflow-y-auto">
+      <div className="max-h-[70vh] overscroll-contain overflow-y-auto">
         {/* Banner + avatar */}
         <div className="relative">
           <button

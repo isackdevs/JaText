@@ -326,7 +326,7 @@ export default function ChatWindow({
 
       <div
         ref={scrollRef}
-        className="absolute inset-0 overflow-y-auto px-4 pb-[max(7rem,env(safe-area-inset-bottom))] pt-[max(8rem,env(safe-area-inset-top))] md:px-8"
+        className="absolute inset-0 transform-gpu overscroll-contain overflow-y-auto px-4 pb-[max(7rem,env(safe-area-inset-bottom))] pt-[max(8rem,env(safe-area-inset-top))] md:px-8"
       >
         {loaded && messages.length === 0 && (
           <div className="flex h-full animate-[jatext-fade-in_0.3s_ease-out] items-center justify-center">
@@ -428,7 +428,7 @@ export default function ChatWindow({
         }}
         className="absolute inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex justify-center px-3"
       >
-        <div className="flex w-full max-w-xl items-end gap-2 rounded-full border border-white/60 bg-white/75 py-2 pl-2 pr-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1a1d22]/85 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_32px_rgba(0,0,0,0.5)]">
+        <div className="flex w-full max-w-xl transform-gpu items-end gap-2 rounded-full border border-white/60 bg-white/75 py-2 pl-2 pr-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1a1d22]/85 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_32px_rgba(0,0,0,0.5)]">
           <button
             type="button"
             onClick={() => setShowPeople(true)}
@@ -444,7 +444,7 @@ export default function ChatWindow({
             onChange={onChange}
             onKeyDown={onKeyDown}
             placeholder="Message"
-            className="max-h-40 flex-1 resize-none bg-transparent px-1 py-1.5 text-[15px] text-[#1D1D1F] outline-none placeholder:text-black/30 dark:text-white dark:placeholder:text-white/30"
+            className="max-h-40 flex-1 resize-none bg-transparent px-1 py-1.5 text-[16px] text-[#1D1D1F] outline-none placeholder:text-black/30 dark:text-white dark:placeholder:text-white/30"
           />
           {text.trim().length > 0 ? (
             <button
