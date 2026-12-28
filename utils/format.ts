@@ -7,6 +7,15 @@ export function displayName(p: {
   return "Unnamed";
 }
 
+export function handle(p: {
+  username?: string | null;
+  email?: string | null;
+}): string {
+  if (p.username && p.username.length > 0) return `@${p.username}`;
+  if (p.email && p.email.includes("@")) return `@${p.email.split("@")[0]}`;
+  return "";
+}
+
 export function timeShort(iso: string): string {
   return new Date(iso).toLocaleTimeString("en-US", {
     hour: "numeric",
