@@ -49,18 +49,15 @@ export default function ChatApp() {
   const [requestCount, setRequestCount] = useState(0);
   const [ready, setReady] = useState(false);
 
-  // Client-side auth guard + initial conversation load.
-  useEffect(() => {
-    let cancelled = false;
-
-    const load = async () => {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (!user) {
-        router.replace("/login");
-        return;
-      }
+  // Auth guard + conversation load. Reused for background resync.
+  const loadAll = useCallback(async () => {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) {
+      router.replace("/login");
+      return;
+    }
 
       // Own profile (with a fallback for users created before the trigger).
       let { data: profile } = await supabase
@@ -181,8 +178,6 @@ export default function ChatApp() {
         .eq("receiver_id", user.id)
         .eq("status", "pending");
 
-      if (cancelled) return;
-
       const p = profile as Record<string, string | null>;
       setUser({
         id: user.id,
@@ -201,13 +196,20 @@ export default function ChatApp() {
       setConversations(loaded);
       setRequestCount(pending ?? 0);
       setReady(true);
-    };
-
-    load();
-    return () => {
-      cancelled = true;
-    };
   }, [supabase, router]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  // Resync conversations when returning from the background (PWA/TWA).
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === "visible") void loadAll();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [loadAll]);
 
   // Sidebar previews stay live: any new message updates the row and re-sorts.
   useEffect(() => {

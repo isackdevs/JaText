@@ -123,6 +123,41 @@ export default function ChatWindow({
     };
   }, [supabase, conversation.id, user.id]);
 
+  // Resync messages when returning from the background (PWA/TWA); keeps any
+  // in-flight optimistic bubbles that have not been confirmed yet.
+  useEffect(() => {
+    const onVis = async () => {
+      if (document.visibilityState !== "visible") return;
+      const { data } = await supabase
+        .from("messages")
+        .select("id, sender_id, content, created_at")
+        .eq("conversation_id", conversation.id)
+        .order("created_at", { ascending: true })
+        .limit(500);
+      if (!data) return;
+      const rows = data as ChatMessage[];
+      setMessages((prev) => {
+        const keep = prev.filter(
+          (m) =>
+            m.pending &&
+            !m.failed &&
+            !rows.some(
+              (r) =>
+                r.sender_id === m.sender_id &&
+                r.content === m.content &&
+                Math.abs(
+                  new Date(r.created_at).getTime() -
+                    new Date(m.created_at).getTime()
+                ) < 15000
+            )
+        );
+        return [...rows, ...keep];
+      });
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [supabase, conversation.id]);
+
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
@@ -240,7 +275,7 @@ export default function ChatWindow({
   return (
     <div className="relative h-full w-full animate-[jatext-fade-in_0.25s_ease-out] md:animate-[jatext-slide-in-right_0.3s_cubic-bezier(0.22,1,0.36,1)]">
       {/* Centered floating contact pill (iMessage style) */}
-      <header className="absolute inset-x-0 top-6 z-20 px-3">
+      <header className="absolute inset-x-0 top-[max(1.5rem,env(safe-area-inset-top))] z-20 px-3">
         <div className="relative mx-auto flex max-w-2xl justify-center">
           <button
             onClick={onBack}
@@ -291,7 +326,7 @@ export default function ChatWindow({
 
       <div
         ref={scrollRef}
-        className="absolute inset-0 overflow-y-auto px-4 pb-28 pt-32 md:px-8"
+        className="absolute inset-0 overflow-y-auto px-4 pb-[max(7rem,env(safe-area-inset-bottom))] pt-[max(8rem,env(safe-area-inset-top))] md:px-8"
       >
         {loaded && messages.length === 0 && (
           <div className="flex h-full animate-[jatext-fade-in_0.3s_ease-out] items-center justify-center">
@@ -391,7 +426,7 @@ export default function ChatWindow({
           e.preventDefault();
           void send();
         }}
-        className="absolute inset-x-0 bottom-4 z-20 flex justify-center px-3"
+        className="absolute inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex justify-center px-3"
       >
         <div className="flex w-full max-w-xl items-end gap-2 rounded-full border border-white/60 bg-white/75 py-2 pl-2 pr-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1a1d22]/85 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_32px_rgba(0,0,0,0.5)]">
           <button

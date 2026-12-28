@@ -54,7 +54,7 @@ export default function Sidebar({
     <aside
       className={`${mobileVisible ? "flex" : "hidden md:flex"} w-full shrink-0 flex-col border-r border-white/70 bg-white/65 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#101216]/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_8px_32px_rgba(0,0,0,0.45)] md:w-[330px]`}
     >
-      <div className="flex items-center gap-2 px-3.5 pb-2 pt-4">
+      <div className="flex items-center gap-2 px-3.5 pb-2 pt-[max(1rem,env(safe-area-inset-top))]">
         <div className="relative flex-1">
           <Search
             size={15}
@@ -136,7 +136,7 @@ export default function Sidebar({
         )}
       </div>
 
-      <div className="flex items-center gap-2.5 border-t border-black/5 px-3.5 py-2.5 dark:border-white/10">
+      <div className="flex items-center gap-2.5 border-t border-black/5 px-3.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] pt-2.5 dark:border-white/10">
         <button
           onClick={() => setShowSettings(true)}
           title="Settings"
