@@ -266,6 +266,7 @@ export default function ChatApp() {
         mobileVisible={!activeId}
         onSelect={(id) => select(id)}
         onCreate={onCreate}
+        onProfileUpdated={(u) => setUser(u)}
       />
 
       <section
