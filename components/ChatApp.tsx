@@ -372,6 +372,7 @@ export default function ChatApp() {
             user={user}
             conversation={activeConversation}
             onBack={() => select(null)}
+            onOpenChat={onCreate}
           />
         ) : (
           <EmptyState />

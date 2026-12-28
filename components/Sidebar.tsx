@@ -52,7 +52,7 @@ export default function Sidebar({
 
   return (
     <aside
-      className={`${mobileVisible ? "flex" : "hidden md:flex"} w-full shrink-0 flex-col border-r border-white/70 bg-white/65 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#101216]/75 md:w-[330px]`}
+      className={`${mobileVisible ? "flex" : "hidden md:flex"} w-full shrink-0 flex-col border-r border-white/70 bg-white/65 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#101216]/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_8px_32px_rgba(0,0,0,0.45)] md:w-[330px]`}
     >
       <div className="flex items-center gap-2 px-3.5 pb-2 pt-4">
         <div className="relative flex-1">
@@ -64,7 +64,7 @@ export default function Sidebar({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search"
-            className="h-9 w-full rounded-full bg-black/5 pl-9 pr-3 text-[14px] text-[#1D1D1F] outline-none backdrop-blur-md transition-colors placeholder:text-black/35 focus:bg-black/10 dark:text-white dark:placeholder:text-white/30 dark:focus:bg-white/15"
+            className="h-9 w-full rounded-full bg-black/5 pl-9 pr-3 text-[14px] text-[#1D1D1F] outline-none backdrop-blur-md transition-colors placeholder:text-black/35 focus:bg-black/10 dark:bg-white/10 dark:text-white dark:placeholder:text-white/30 dark:focus:bg-white/15"
           />
         </div>
         <button
@@ -88,7 +88,7 @@ export default function Sidebar({
             <button
               key={c.id}
               onClick={() => onSelect(c.id)}
-              className={`flex w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left transition-colors ${
+              className={`flex w-full items-center gap-3 rounded-2xl px-2.5 py-2 text-left transition-all duration-200 ${
                 active
                   ? "bg-[#007AFF] shadow-sm"
                   : "text-[#1D1D1F] hover:bg-black/5 dark:text-white dark:hover:bg-white/10"
