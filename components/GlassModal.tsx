@@ -50,7 +50,7 @@ export default function GlassModal({
       <div
         onClick={(e) => e.stopPropagation()}
         style={{ maxWidth: width }}
-        className={`w-full overflow-hidden rounded-3xl border border-white/80 bg-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_24px_64px_rgba(0,0,0,0.18)] backdrop-blur-2xl transition-transform duration-200 dark:border-white/10 dark:bg-[#16181d]/95 dark:shadow-[0_24px_64px_rgba(0,0,0,0.6)] ${
+        className={`w-full overflow-hidden rounded-3xl border border-white/80 bg-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_24px_64px_rgba(0,0,0,0.18)] backdrop-blur-2xl will-change-transform transition-transform duration-200 dark:border-white/10 dark:bg-[#16181d]/95 dark:shadow-[0_24px_64px_rgba(0,0,0,0.6)] ${
           closing
             ? "scale-95 opacity-0"
             : "animate-[jatext-modal-in_0.26s_cubic-bezier(0.34,1.3,0.5,1)]"

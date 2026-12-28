@@ -24,6 +24,17 @@ body {
     color 300ms ease;
 }
 
+/* Native-app feel on Android: no scroll chaining past the app shell, no gray
+   tap flash, and compositor-friendly layers for the scrolling surfaces. */
+html,
+body {
+  overscroll-behavior: none;
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
 /* Motion ------------------------------------------------------------ */
 
 @keyframes jatext-fade-in {
