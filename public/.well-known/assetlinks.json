@@ -1,0 +1,13 @@
+[
+  {
+    "_comment": "Placeholder Digital Asset Links file. Replace package_name and sha256_cert_fingerprints with the values PWABuilder prints for your TWA (package id and signing key fingerprint), then redeploy.",
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.example.jatext",
+      "sha256_cert_fingerprints": [
+        "00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00"
+      ]
+    }
+  }
+]
