@@ -1,0 +1,196 @@
+package com.jmrc.jatext
+
+import io.github.jan.supabase.auth.Auth
+import io.github.jan.supabase.auth.ExternalAuthAction
+import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.createSupabaseClient
+import io.github.jan.supabase.postgrest.Postgrest
+import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.query.Order
+import io.github.jan.supabase.realtime.Realtime
+import io.github.jan.supabase.storage.Storage
+import io.github.jan.supabase.storage.storage
+import io.ktor.http.ContentType
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+// Same project as the web app. The anon key is public by design; row level
+// security on the database does the protection.
+const val SUPABASE_URL = "https://nhkiigaccmglmhondghp.supabase.co"
+const val SUPABASE_ANON_KEY =
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5oa2lpZ2FjY21nbG1ob25kZ2hwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg0NTEwMjgsImV4cCI6MjExNDAyNzAyOH0.hs9R9-e4RNImrTwYys3wg7VlrJTsgBpeNGDnGoF8_3c"
+const val APP_SCHEME = "com.jmrc.jatext"
+const val APP_HOST = "login-callback"
+const val APP_REDIRECT = "$APP_SCHEME://$APP_HOST"
+
+val supabase = createSupabaseClient(
+    supabaseUrl = SUPABASE_URL,
+    supabaseKey = SUPABASE_ANON_KEY,
+) {
+    install(Auth) {
+        scheme = APP_SCHEME
+        host = APP_HOST
+        // Google sign-in opens in a Custom Tab, not the external browser.
+        defaultExternalAuthAction = ExternalAuthAction.CustomTabs()
+    }
+    install(Postgrest)
+    install(Realtime)
+    install(Storage)
+}
+
+// Rows mirror the tables in supabase/schema.sql. Every nullable column has a
+// default so partial selects still decode.
+
+@Serializable
+data class ProfileRow(
+    val id: String,
+    val full_name: String? = null,
+    val email: String? = null,
+    val avatar_url: String? = null,
+    val username: String? = null,
+    val username_changed_at: String? = null,
+    val bio: String? = null,
+    val pronouns: String? = null,
+    val banner_url: String? = null,
+)
+
+@Serializable
+data class ParticipantRow(val conversation_id: String, val user_id: String)
+
+@Serializable
+data class ConversationRow(val id: String, val last_message_at: String)
+
+@Serializable
+data class MessageRow(
+    val id: String,
+    val conversation_id: String? = null,
+    val sender_id: String,
+    val content: String,
+    val created_at: String,
+)
+
+@Serializable
+data class FriendRow(val friend_id: String)
+
+@Serializable
+data class FriendRequestRow(
+    val id: String,
+    val sender_id: String,
+    val receiver_id: String,
+    val status: String,
+)
+
+@Serializable
+data class NewMessage(val conversation_id: String, val sender_id: String, val content: String)
+
+object Repo {
+    suspend fun profile(uid: String): ProfileRow? =
+        supabase.from("profiles").select { filter { eq("id", uid) } }.decodeSingleOrNull<ProfileRow>()
+
+    suspend fun upsertProfile(row: ProfileRow) {
+        supabase.from("profiles").upsert(row)
+    }
+
+    /** Partial update: only the keys in [fields] are touched. */
+    suspend fun updateProfile(uid: String, fields: JsonObject) {
+        supabase.from("profiles").update(fields) { filter { eq("id", uid) } }
+    }
+
+    suspend fun profilesIn(ids: List<String>): List<ProfileRow> =
+        if (ids.isEmpty()) emptyList()
+        else supabase.from("profiles").select { filter { isIn("id", ids) } }.decodeList<ProfileRow>()
+
+    suspend fun participants(): List<ParticipantRow> =
+        supabase.from("conversation_participants").select().decodeList<ParticipantRow>()
+
+    suspend fun conversations(ids: List<String>): List<ConversationRow> =
+        supabase.from("conversations").select { filter { isIn("id", ids) } }.decodeList<ConversationRow>()
+
+    suspend fun recentMessages(ids: List<String>): List<MessageRow> =
+        supabase.from("messages").select {
+            filter { isIn("conversation_id", ids) }
+            order("created_at", Order.DESCENDING)
+            limit(500)
+        }.decodeList<MessageRow>()
+
+    suspend fun messages(conversationId: String): List<MessageRow> =
+        supabase.from("messages").select {
+            filter { eq("conversation_id", conversationId) }
+            order("created_at", Order.ASCENDING)
+            limit(500)
+        }.decodeList<MessageRow>()
+
+    suspend fun sendMessage(conversationId: String, senderId: String, content: String): MessageRow =
+        supabase.from("messages")
+            .insert(NewMessage(conversationId, senderId, content)) { select() }
+            .decodeSingle<MessageRow>()
+
+    suspend fun pendingRequestCount(uid: String): Int =
+        supabase.from("friend_requests").select {
+            filter {
+                eq("receiver_id", uid)
+                eq("status", "pending")
+            }
+        }.decodeList<FriendRequestRow>().size
+
+    /** Pending requests I sent or received (RLS already limits the rows). */
+    suspend fun pendingRequests(): List<FriendRequestRow> =
+        supabase.from("friend_requests").select { filter { eq("status", "pending") } }
+            .decodeList<FriendRequestRow>()
+
+    suspend fun friendIds(uid: String): List<String> =
+        supabase.from("friends").select { filter { eq("user_id", uid) } }
+            .decodeList<FriendRow>().map { it.friend_id }
+
+    suspend fun search(term: String, meId: String): List<ProfileRow> {
+        // Keep the value safe inside the PostgREST or() filter syntax.
+        val q = term.filter { it.isLetterOrDigit() || it == ' ' || it == '_' || it == '.' || it == '@' || it == '-' }
+        return supabase.from("profiles").select {
+            filter {
+                or {
+                    ilike("full_name", "%$q%")
+                    ilike("username", "%$q%")
+                    ilike("email", "%$q%")
+                }
+                neq("id", meId)
+            }
+            limit(12)
+        }.decodeList<ProfileRow>()
+    }
+
+    suspend fun sendRequest(receiverId: String) {
+        supabase.postgrest.rpc("send_friend_request", buildJsonObject { put("p_receiver", receiverId) })
+    }
+
+    suspend fun respond(requestId: String, accept: Boolean) {
+        supabase.postgrest.rpc("respond_friend_request", buildJsonObject {
+            put("p_request", requestId)
+            put("p_accept", accept)
+        })
+    }
+
+    suspend fun deleteRequest(requestId: String) {
+        supabase.from("friend_requests").delete { filter { eq("id", requestId) } }
+    }
+
+    suspend fun openConversation(otherId: String): String =
+        supabase.postgrest.rpc("get_or_create_conversation", buildJsonObject { put("other_user", otherId) })
+            .decodeAs<String>()
+
+    suspend fun setUsername(name: String) {
+        supabase.postgrest.rpc("set_username", buildJsonObject { put("p_username", name) })
+    }
+
+    /** Uploads to the public avatars bucket and returns a cache-busted URL. */
+    suspend fun uploadImage(uid: String, kind: String, bytes: ByteArray, mime: String): String {
+        val path = "$uid/$kind"
+        supabase.storage.from("avatars").upload(path, bytes) {
+            upsert = true
+            contentType = ContentType.parse(mime)
+        }
+        return supabase.storage.from("avatars").publicUrl(path) + "?v=" + System.currentTimeMillis()
+    }
+}
