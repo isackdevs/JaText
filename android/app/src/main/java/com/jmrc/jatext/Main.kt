@@ -94,6 +94,8 @@ fun MainScreen(vm: AppViewModel, dark: Boolean) {
                             showBack = false,
                             onBack = { vm.activeId = null },
                             onPeople = { showPeople = true },
+                            jump = vm.jump?.takeIf { it.convId == active.id },
+                            onJumpDone = { vm.jump = null },
                         )
                     } else {
                         EmptyChat()
@@ -127,6 +129,8 @@ fun MainScreen(vm: AppViewModel, dark: Boolean) {
                             showBack = true,
                             onBack = { vm.activeId = null },
                             onPeople = { showPeople = true },
+                            jump = vm.jump?.takeIf { it.convId == chat.id },
+                            onJumpDone = { vm.jump = null },
                         )
                     }
                 }
@@ -138,7 +142,17 @@ fun MainScreen(vm: AppViewModel, dark: Boolean) {
         PeopleDialog(vm = vm, me = me, dark = dark, onClose = { showPeople = false })
     }
     if (showSettings) {
-        SettingsDialog(vm = vm, me = me, dark = dark, onClose = { showSettings = false })
+        SettingsDialog(
+            vm = vm,
+            me = me,
+            dark = dark,
+            onClose = { showSettings = false },
+            onOpenMessage = { convId, messageId ->
+                showSettings = false
+                vm.activeId = convId
+                vm.jump = JumpTo(convId, messageId)
+            },
+        )
     }
 }
 

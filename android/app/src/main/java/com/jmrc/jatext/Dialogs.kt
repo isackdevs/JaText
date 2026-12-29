@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Camera
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.ExitToApp
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -62,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -525,9 +527,21 @@ private fun PersonRow(p: ProfileRow, caption: String? = null, stacked: Boolean =
 // --- Settings ---------------------------------------------------------------
 
 @Composable
-fun SettingsDialog(vm: AppViewModel, me: ProfileRow, dark: Boolean, onClose: () -> Unit) {
+fun SettingsDialog(
+    vm: AppViewModel,
+    me: ProfileRow,
+    dark: Boolean,
+    onClose: () -> Unit,
+    onOpenMessage: (conversationId: String, messageId: String) -> Unit = { _, _ -> },
+) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    // Starred messages: the row only shows when at least one still exists.
+    var starredCount by remember { mutableStateOf(0) }
+    var showStarred by remember { mutableStateOf(false) }
+    LaunchedEffect(me.id) {
+        starredCount = runCatching { Repo.starredMessages().size }.getOrDefault(0)
+    }
     var name by remember { mutableStateOf(me.full_name.orEmpty()) }
     var bio by remember { mutableStateOf(me.bio.orEmpty()) }
     var pronouns by remember { mutableStateOf(me.pronouns.orEmpty()) }
@@ -740,6 +754,24 @@ fun SettingsDialog(vm: AppViewModel, me: ProfileRow, dark: Boolean, onClose: () 
                     }
                 }
 
+                if (starredCount > 0) {
+                    Spacer(Modifier.height(18.dp))
+                    OutlinedButton(
+                        onClick = { showStarred = true },
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Filled.Star, contentDescription = null, tint = Blue, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Starred messages", modifier = Modifier.weight(1f))
+                        Text(
+                            "$starredCount",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                        )
+                    }
+                }
+
                 Spacer(Modifier.height(18.dp))
                 OutlinedButton(
                     onClick = {
@@ -761,6 +793,81 @@ fun SettingsDialog(vm: AppViewModel, me: ProfileRow, dark: Boolean, onClose: () 
                         color = Blue,
                         modifier = Modifier.padding(top = 10.dp),
                     )
+                }
+            }
+        }
+    }
+
+    if (showStarred) {
+        StarredDialog(
+            vm = vm,
+            dark = dark,
+            onClose = { showStarred = false },
+            onOpen = onOpenMessage,
+        )
+    }
+}
+
+/** Starred messages, newest star first. Tapping one opens its chat at that message. */
+@Composable
+private fun StarredDialog(
+    vm: AppViewModel,
+    dark: Boolean,
+    onClose: () -> Unit,
+    onOpen: (conversationId: String, messageId: String) -> Unit,
+) {
+    var items by remember { mutableStateOf<List<StarredMessage>?>(null) }
+    LaunchedEffect(Unit) {
+        items = runCatching { Repo.starredMessages() }.getOrDefault(emptyList())
+    }
+    val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+
+    GlassDialog(dark = dark, width = 400, onClose = onClose) { close ->
+        Column(Modifier.fillMaxWidth()) {
+            ModalTitle("Starred messages", close)
+            Column(
+                Modifier
+                    .heightIn(max = 560.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 20.dp),
+            ) {
+                val list = items
+                when {
+                    list == null -> Text("Loading...", fontSize = 13.sp, color = muted, modifier = Modifier.padding(vertical = 16.dp))
+                    list.isEmpty() -> Text("No starred messages.", fontSize = 13.sp, color = muted, modifier = Modifier.padding(vertical = 16.dp))
+                    else -> list.forEach { m ->
+                        val convName = vm.convs.firstOrNull { it.id == m.conversationId }
+                            ?.let { displayName(it.other) } ?: "Conversation"
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (dark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.7f))
+                                .clickable { onOpen(m.conversationId, m.id) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                        ) {
+                            Text(
+                                m.content,
+                                fontSize = 14.sp,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                                Text(
+                                    convName,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = muted,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                )
+                                Text(dividerText(parseMs(m.createdAt)), fontSize = 11.sp, color = muted)
+                            }
+                        }
+                    }
                 }
             }
         }

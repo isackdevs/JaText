@@ -65,6 +65,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +81,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -191,6 +193,8 @@ fun ChatScreen(
     showBack: Boolean,
     onBack: () -> Unit,
     onPeople: () -> Unit,
+    jump: JumpTo? = null,
+    onJumpDone: () -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -211,6 +215,12 @@ fun ChatScreen(
     var unsend by remember(conv.id) { mutableStateOf<UnsendFlow?>(null) }
     var pending by remember(conv.id) { mutableStateOf<PendingUnsend?>(null) }
     var forwardText by remember(conv.id) { mutableStateOf<String?>(null) }
+
+    // Pins are mine only. Stars are mine only. Both are per user, across chats.
+    val pinIds = remember(conv.id) { mutableStateListOf<String>() }
+    val starIds = remember(conv.id) { mutableStateListOf<String>() }
+    var pinCursor by remember(conv.id) { mutableIntStateOf(0) }
+    var flashId by remember(conv.id) { mutableStateOf<String?>(null) }
     val undoProgress = remember(conv.id) { Animatable(1f) }
 
     val listState: LazyListState = rememberLazyListState()
@@ -264,6 +274,10 @@ fun ChatScreen(
                 Bubble(it.id, it.id, it.sender_id, it.content, it.created_at, replyTo = it.reply_to)
             }
         )
+        pinIds.clear()
+        pinIds.addAll(runCatching { Repo.pinnedIds() }.getOrDefault(emptyList()))
+        starIds.clear()
+        starIds.addAll(runCatching { Repo.starredIds() }.getOrDefault(emptyList()))
         loaded = true
     }
 
@@ -375,6 +389,60 @@ fun ChatScreen(
     }
 
     val rev = bubbles.filter { idOf(it) !in hiddenIds && (pending?.ids?.contains(idOf(it)) != true) }.reversed()
+
+    // Scroll to a message in this chat and flash its ring. No-op if it is not loaded.
+    fun jumpToMessage(id: String) {
+        val idx = rev.indexOfFirst { idOf(it) == id }
+        if (idx < 0) return
+        // The typing bubble is item 0 in the reversed list when it shows.
+        val lazyIndex = idx + (if (otherTyping) 1 else 0)
+        scope.launch {
+            listState.animateScrollToItem(lazyIndex)
+            flashId = id
+            delay(1500)
+            if (flashId == id) flashId = null
+        }
+    }
+
+    // Arrived from Starred messages: jump once the history has loaded.
+    LaunchedEffect(jump?.nonce, loaded) {
+        val j = jump ?: return@LaunchedEffect
+        if (!loaded || j.convId != conv.id) return@LaunchedEffect
+        delay(150)
+        jumpToMessage(j.messageId)
+        onJumpDone()
+    }
+
+    fun togglePin(b: Bubble) {
+        val id = idOf(b)
+        menu = null
+        val wasPinned = id in pinIds
+        if (wasPinned) pinIds.remove(id) else pinIds.add(0, id)
+        vm.viewModelScope.launch {
+            val ok = runCatching {
+                if (wasPinned) Repo.unpin(me.id, id) else Repo.pin(me.id, id)
+            }.isSuccess
+            if (!ok) {
+                // Roll back if the database refused.
+                if (wasPinned) { if (id !in pinIds) pinIds.add(0, id) } else pinIds.remove(id)
+            }
+        }
+    }
+
+    fun toggleStar(b: Bubble) {
+        val id = idOf(b)
+        menu = null
+        val wasStarred = id in starIds
+        if (wasStarred) starIds.remove(id) else starIds.add(0, id)
+        vm.viewModelScope.launch {
+            val ok = runCatching {
+                if (wasStarred) Repo.unstar(me.id, id) else Repo.star(me.id, id)
+            }.isSuccess
+            if (!ok) {
+                if (wasStarred) { if (id !in starIds) starIds.add(0, id) } else starIds.remove(id)
+            }
+        }
+    }
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
     val fieldFill = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f)
     val bottomPad = 96.dp + (if (replyTo != null) 60.dp else 0.dp) + (if (pending != null) 56.dp else 0.dp)
@@ -395,8 +463,12 @@ fun ChatScreen(
                 menu = null
                 forwardText = b.content
             },
-            MenuItem("Pin", Icons.Filled.PushPin, true, false) {},
-            MenuItem("Star", Icons.Filled.Star, true, false) {},
+            MenuItem(if (id in pinIds) "Unpin" else "Pin", Icons.Filled.PushPin, false, false) {
+                togglePin(b)
+            },
+            MenuItem(if (id in starIds) "Unstar" else "Star", Icons.Filled.Star, false, false) {
+                toggleStar(b)
+            },
             MenuItem("Select", Icons.Filled.CheckCircle, false, false) {
                 menu = null
                 selectMode = true
@@ -522,7 +594,7 @@ fun ChatScreen(
                                         .background(if (dark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.85f))
                                         .border(1.dp, if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f), shape)
                                 )
-                                .then(if (isSelected) Modifier.border(2.dp, Blue, shape) else Modifier)
+                                .then(if (isSelected || flashId == id) Modifier.border(2.dp, Blue, shape) else Modifier)
                                 .onGloballyPositioned { rect = it.boundsInWindow() }
                                 .combinedClickable(
                                     onClick = {
@@ -614,6 +686,45 @@ fun ChatScreen(
                 ) {
                     Text(otherName, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = muted, modifier = Modifier.size(13.dp))
+                }
+            }
+        }
+
+        // Pinned strip under the header. Tap jumps to the message and cycles through pins.
+        val pinnedHere = pinIds.filter { pid -> rev.any { idOf(it) == pid } }
+        if (pinnedHere.isNotEmpty()) {
+            val cur = pinnedHere[pinCursor % pinnedHere.size]
+            val curText = rev.firstOrNull { idOf(it) == cur }?.content.orEmpty()
+            Row(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 74.dp)
+                    .widthIn(max = 300.dp)
+                    .glass(RoundedCornerShape(50), dark, alpha = 0.85f)
+                    .clickable {
+                        jumpToMessage(cur)
+                        pinCursor++
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.PushPin, contentDescription = "Pinned message", tint = Blue, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    curText,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (pinnedHere.size > 1) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "${(pinCursor % pinnedHere.size) + 1}/${pinnedHere.size}",
+                        fontSize = 11.sp,
+                        color = muted,
+                    )
                 }
             }
         }
