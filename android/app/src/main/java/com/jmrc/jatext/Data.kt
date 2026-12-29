@@ -123,6 +123,17 @@ object Repo {
             limit(500)
         }.decodeList<MessageRow>()
 
+    /** Messages at or after [since] (inclusive; duplicates are dropped by id on the client). */
+    suspend fun messagesSince(conversationId: String, since: String?): List<MessageRow> =
+        supabase.from("messages").select {
+            filter {
+                eq("conversation_id", conversationId)
+                if (since != null) gte("created_at", since)
+            }
+            order("created_at", Order.ASCENDING)
+            limit(100)
+        }.decodeList<MessageRow>()
+
     suspend fun sendMessage(conversationId: String, senderId: String, content: String): MessageRow =
         supabase.from("messages")
             .insert(NewMessage(conversationId, senderId, content)) { select() }

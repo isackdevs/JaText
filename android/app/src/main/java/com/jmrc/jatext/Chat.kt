@@ -145,6 +145,18 @@ fun ChatScreen(
         loaded = true
     }
 
+    // Safety net: pull anything newer than the last confirmed message every 2s while
+    // the chat is open. Realtime is still the fast path; this covers a dropped socket.
+    LaunchedEffect(conv.id) {
+        while (true) {
+            delay(2000)
+            if (!loaded) continue
+            val since = bubbles.lastOrNull { it.serverId != null }?.createdAt
+            val rows = runCatching { Repo.messagesSince(conv.id, since) }.getOrNull() ?: continue
+            for (row in rows) applyIncoming(bubbles, row)
+        }
+    }
+
     // Live messages plus typing over broadcast (no database writes for typing).
     LaunchedEffect(conv.id) {
         val ch = supabase.channel("room:${conv.id}")
