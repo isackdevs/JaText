@@ -47,7 +47,10 @@ jobs:
       - name: Surface build errors
         if: failure()
         run: |
-          grep -E "^e: |What went wrong|^> |Could not|Caused by" "$RUNNER_TEMP/build.log" | head -60 | while IFS= read -r line; do
+          {
+            grep -E "^e: " "$RUNNER_TEMP/build.log" | head -40
+            grep -E -A4 "FAILED$|What went wrong" "$RUNNER_TEMP/build.log" | head -60
+          } | head -90 | while IFS= read -r line; do
             echo "::error title=Gradle::${line//%/%25}"
           done
 
