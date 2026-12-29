@@ -11,13 +11,13 @@ val keystorePath: String? = System.getenv("KEYSTORE_PATH")
 
 android {
     namespace = "com.jmrc.jatext"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         // Same identity as the PWABuilder TWA so the native build updates it in place.
         applicationId = "com.jmrc.jatext"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
         versionName = "1.0.$versionCode"
     }
