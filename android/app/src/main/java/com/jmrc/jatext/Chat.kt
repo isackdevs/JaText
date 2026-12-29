@@ -71,7 +71,9 @@ import io.github.jan.supabase.realtime.broadcast
 import io.github.jan.supabase.realtime.broadcastFlow
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.postgresChangeFlow
-import io.github.jan.supabase.realtime.FilterOperator
+import io.github.jan.supabase.realtime.decodeRecord
+import io.github.jan.supabase.realtime.realtime
+import androidx.compose.foundation.layout.width
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -148,14 +150,15 @@ fun ChatScreen(
         val ch = supabase.channel("room-${conv.id}")
         val inserts = ch.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
             table = "messages"
-            filter("conversation_id", FilterOperator.EQ, conv.id)
         }
         val typing = ch.broadcastFlow<JsonObject>(event = "typing")
 
         var hideJob: Job? = null
         launch {
             inserts.collect { action ->
-                applyIncoming(bubbles, action.decodeRecord<MessageRow>())
+                val m = action.decodeRecord<MessageRow>()
+                // RLS limits the feed to my chats; keep only this conversation's rows.
+                if (m.conversation_id == conv.id) applyIncoming(bubbles, m)
             }
         }
         launch {
