@@ -61,7 +61,10 @@ fun MainScreen(vm: AppViewModel, dark: Boolean) {
     var showPeople by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
 
-    LaunchedEffect(me.id) { vm.refreshRequestCount() }
+    LaunchedEffect(me.id) {
+        vm.refreshRequestCount()
+        InboxState.refresh()
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 720.dp
@@ -289,6 +292,7 @@ fun Sidebar(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = muted, modifier = Modifier.size(16.dp))
+                InboxUnreadDot()
             }
         }
     }

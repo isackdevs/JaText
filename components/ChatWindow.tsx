@@ -125,6 +125,10 @@ export default function ChatWindow({
   }, [notice]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  // The bottom stack (reply bar, notices, input) grows as bars appear. The message
+  // list's bottom padding follows its measured height so the last bubble stays clear.
+  const [composerEl, setComposerEl] = useState<HTMLElement | null>(null);
+  const [composerPad, setComposerPad] = useState(128);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const typingSentAt = useRef(0);
@@ -718,6 +722,20 @@ export default function ChatWindow({
     setSelected(new Set());
   };
 
+  useEffect(() => {
+    const parent = scrollRef.current?.parentElement;
+    if (!composerEl || !parent) return;
+    const measure = () => {
+      const space =
+        parent.getBoundingClientRect().bottom - composerEl.getBoundingClientRect().top;
+      setComposerPad(Math.ceil(space) + 24);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(composerEl);
+    return () => ro.disconnect();
+  }, [composerEl, selectMode, pending]);
+
   const sanctionActive =
     sanction !== null && new Date(sanction.expires_at).getTime() > Date.now();
   const sanctionUntil = sanction
@@ -920,7 +938,8 @@ export default function ChatWindow({
 
       <div
         ref={scrollRef}
-        className="absolute inset-0 transform-gpu overscroll-contain overflow-y-auto px-4 pb-[max(7rem,env(safe-area-inset-bottom))] pt-[max(8rem,env(safe-area-inset-top))] md:px-8"
+        className="absolute inset-0 transform-gpu overscroll-contain overflow-y-auto px-4 pt-[max(8rem,env(safe-area-inset-top))] md:px-8"
+        style={{ paddingBottom: composerPad }}
       >
         {loaded && visible.length === 0 && (
           <div className="flex h-full animate-[jatext-fade-in_0.3s_ease-out] items-center justify-center">
@@ -1114,7 +1133,10 @@ export default function ChatWindow({
 
       {/* Input pill, or the select bar while selecting messages */}
       {selectMode ? (
-        <div className="absolute inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex justify-center px-3">
+        <div
+          ref={setComposerEl}
+          className="absolute inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex justify-center px-3"
+        >
           <div className="flex w-full max-w-xl items-center justify-between gap-2 rounded-full border border-white/60 bg-white/85 py-2 pl-3 pr-2 shadow-[0_8px_32px_rgba(0,0,0,0.08)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1a1d22]/90">
             <button
               type="button"
@@ -1139,6 +1161,7 @@ export default function ChatWindow({
         </div>
       ) : (
         <form
+          ref={setComposerEl}
           onSubmit={(e) => {
             e.preventDefault();
             void send();

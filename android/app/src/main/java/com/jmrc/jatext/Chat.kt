@@ -89,6 +89,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -551,7 +553,10 @@ fun ChatScreen(
     }
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
     val fieldFill = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f)
-    val bottomPad = 96.dp + (if (replyTo != null) 60.dp else 0.dp) + (if (pending != null) 56.dp else 0.dp)
+    // The bottom stack (undo bar, reply bar, input pill) is measured, so the last bubble
+    // always scrolls clear of it instead of hiding under it.
+    var composerPx by remember { mutableIntStateOf(0) }
+    val bottomPad = with(LocalDensity.current) { composerPx.toDp() } + 16.dp
 
     fun menuItemsFor(b: Bubble): List<MenuItem> {
         val id = idOf(b)
@@ -890,6 +895,7 @@ fun ChatScreen(
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
+                .onSizeChanged { composerPx = it.height }
                 .navigationBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 12.dp)
                 .widthIn(max = 576.dp)

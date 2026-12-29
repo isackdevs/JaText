@@ -5,6 +5,7 @@ import { ChevronDown } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import GlassModal from "@/components/GlassModal";
 import Expandable from "@/components/Expandable";
+import Avatar from "@/components/Avatar";
 import { dayLabel, timeShort } from "@/utils/format";
 
 type Sanction = "none" | "timeout" | "ban";
@@ -14,6 +15,7 @@ interface Person {
   full_name: string | null;
   username: string | null;
   email: string | null;
+  avatar_url: string | null;
 }
 
 interface ReportRow {
@@ -41,13 +43,17 @@ export default function ReportsModal({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   // One report open at a time; tapping the open one closes it.
   const [openId, setOpenId] = useState<string | null>(null);
+  // Reports whose action was just applied. They collapse out, then leave the list.
+  const [leaving, setLeaving] = useState<Set<string>>(() => new Set());
 
   const load = useCallback(async () => {
+    // Only open reports. A resolved report leaves the list on its own.
     const { data, error } = await supabase
       .from("message_reports")
       .select(
-        "id, content, created_at, status, resolution, reporter:profiles!reporter_id(full_name, username, email), reported:profiles!reported_user_id(full_name, username, email)"
+        "id, content, created_at, status, resolution, reporter:profiles!reporter_id(full_name, username, email, avatar_url), reported:profiles!reported_user_id(full_name, username, email, avatar_url)"
       )
+      .eq("status", "open")
       .order("created_at", { ascending: false })
       .limit(200);
     if (error) {
@@ -61,6 +67,21 @@ export default function ReportsModal({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Collapse the card out, then drop it and re-read so other reports on the
+  // same message (resolved by the same takedown) disappear too.
+  const dismiss = (id: string) => {
+    setLeaving((prev) => new Set(prev).add(id));
+    window.setTimeout(() => {
+      setReports((prev) => (prev ? prev.filter((r) => r.id !== id) : prev));
+      setLeaving((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      void load();
+    }, 260);
+  };
 
   return (
     <GlassModal title="Reports" onClose={onClose} width={440}>
@@ -82,8 +103,9 @@ export default function ReportsModal({ onClose }: { onClose: () => void }) {
               key={r.id}
               report={r}
               expanded={openId === r.id}
+              leaving={leaving.has(r.id)}
               onToggle={() => setOpenId((cur) => (cur === r.id ? null : r.id))}
-              onApplied={() => void load()}
+              onApplied={() => dismiss(r.id)}
             />
           ))}
         </div>
@@ -95,11 +117,13 @@ export default function ReportsModal({ onClose }: { onClose: () => void }) {
 function ReportCard({
   report,
   expanded,
+  leaving,
   onToggle,
   onApplied,
 }: {
   report: ReportRow;
   expanded: boolean;
+  leaving: boolean;
   onToggle: () => void;
   onApplied: () => void;
 }) {
@@ -136,6 +160,7 @@ function ReportCard({
   };
 
   return (
+    <Expandable open={!leaving}>
     <div className="overflow-hidden rounded-2xl border border-black/5 bg-white/70 shadow-[0_2px_10px_rgba(0,0,0,0.04)] dark:border-white/10 dark:bg-white/5">
       <button
         type="button"
@@ -143,6 +168,7 @@ function ReportCard({
         aria-expanded={expanded}
         className="flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors duration-150 active:bg-black/5 dark:active:bg-white/10"
       >
+        <Avatar src={report.reporter?.avatar_url} name={who(report.reporter)} size={34} />
         <div className="min-w-0 flex-1">
           <div className="truncate text-[12px] text-black/50 dark:text-white/50">
             Reported by{" "}
@@ -159,8 +185,9 @@ function ReportCard({
       </button>
       <Expandable open={expanded}>
       <div className="px-3.5 pb-3.5">
-      <div className="flex items-center justify-between gap-2 text-[12px] text-black/50 dark:text-white/50">
-        <span className="truncate">
+      <div className="flex items-center gap-2.5 text-[12px] text-black/50 dark:text-white/50">
+        <Avatar src={report.reporter?.avatar_url} name={who(report.reporter)} size={28} />
+        <span className="min-w-0 flex-1 truncate">
           Reported by <span className="font-semibold text-[#1D1D1F] dark:text-white">{who(report.reporter)}</span>
         </span>
         <span className="shrink-0">
@@ -232,5 +259,6 @@ function ReportCard({
       </div>
       </Expandable>
     </div>
+    </Expandable>
   );
 }

@@ -616,7 +616,11 @@ begin
 
   if v_id is not null then
     insert into public.notifications (user_id, title, body)
-    values (v_me, 'Thank you for reporting a message to JaText!', '');
+    values (
+      v_me,
+      'Thank you for reporting a message to JaText!',
+      'You reported: "' || coalesce(nullif(left(m.content, 140), ''), '(unsent message)') || '". A moderator will review it and reply in your inbox.'
+    );
   else
     select id into v_id from public.message_reports
     where reporter_id = v_me and message_id = m.id;
@@ -689,7 +693,7 @@ begin
         then 'We have taken action and successfully taken down the message. Thanks for making JaText safe!'
         else 'We have reviewed your report and taken action. Thanks for making JaText safe!'
       end,
-      ''
+      'Action on the message you reported: ' || v_summary || '.'
     );
   end loop;
 
@@ -780,3 +784,98 @@ revoke all on function public.unsend_message(uuid) from public, anon;
 revoke all on function public.restore_message(uuid, text) from public, anon;
 grant execute on function public.unsend_message(uuid) to authenticated;
 grant execute on function public.restore_message(uuid, text) to authenticated;
+
+-- Inbox: read state, unread badge, and realtime ---------------------------
+alter table public.notifications add column if not exists read_at timestamptz;
+
+-- Backfill: older notices were written with an empty body, so they expanded to nothing.
+update public.notifications
+set body = 'You reported a message. A moderator will review it and reply in your inbox.'
+where body = '' and title = 'Thank you for reporting a message to JaText!';
+
+update public.notifications
+set body = 'Thanks for making JaText safe. Your report was reviewed.'
+where body = '' and title like 'We have %';
+
+create table if not exists public.announcement_reads (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  announcement_id uuid not null references public.announcements(id) on delete cascade,
+  read_at timestamptz not null default now(),
+  primary key (user_id, announcement_id)
+);
+
+alter table public.announcement_reads enable row level security;
+
+drop policy if exists "reads_select_own" on public.announcement_reads;
+create policy "reads_select_own" on public.announcement_reads
+  for select using (user_id = auth.uid());
+
+grant select on public.announcement_reads to authenticated;
+
+-- Opening an inbox item marks it read. Only my own rows can change.
+create or replace function public.mark_inbox_read(p_kind text, p_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare v_me uuid := auth.uid();
+begin
+  if v_me is null then raise exception 'Sign in first'; end if;
+  if p_kind = 'notice' then
+    update public.notifications set read_at = now()
+    where id = p_id and user_id = v_me and read_at is null;
+  elsif p_kind = 'announcement' then
+    insert into public.announcement_reads (user_id, announcement_id)
+    values (v_me, p_id)
+    on conflict do nothing;
+  else
+    raise exception 'Unknown inbox item';
+  end if;
+end;
+$$;
+
+-- Unread notices, plus announcements I have neither read nor deleted.
+create or replace function public.inbox_unread_count()
+returns integer
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    (select count(*)::int from public.notifications n
+      where n.user_id = auth.uid() and n.read_at is null)
+    +
+    (select count(*)::int from public.announcements a
+      where not exists (
+              select 1 from public.announcement_dismissals d
+              where d.user_id = auth.uid() and d.announcement_id = a.id)
+        and not exists (
+              select 1 from public.announcement_reads r
+              where r.user_id = auth.uid() and r.announcement_id = a.id));
+$$;
+
+revoke all on function public.mark_inbox_read(text, uuid) from public, anon;
+revoke all on function public.inbox_unread_count() from public, anon;
+grant execute on function public.mark_inbox_read(text, uuid) to authenticated;
+grant execute on function public.inbox_unread_count() to authenticated;
+
+-- Live inbox: new notices and announcements push to open clients.
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public' and tablename = 'notifications'
+  ) then
+    alter publication supabase_realtime add table public.notifications;
+  end if;
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public' and tablename = 'announcements'
+  ) then
+    alter publication supabase_realtime add table public.announcements;
+  end if;
+end $$;

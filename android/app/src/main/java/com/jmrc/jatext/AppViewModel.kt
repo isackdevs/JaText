@@ -180,6 +180,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val requests = ch.postgresChangeFlow<PostgresAction>(schema = "public") {
                 table = "friend_requests"
             }
+            // New notices and announcements move the Settings badge live.
+            val notices = ch.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
+                table = "notifications"
+            }
+            val announcements = ch.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
+                table = "announcements"
+            }
             launch {
                 inserts.collect { action ->
                     val m = action.decodeRecord<MessageRow>()
@@ -193,6 +200,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             launch {
                 requests.collect { refreshRequestCount() }
+            }
+            launch {
+                notices.collect { InboxState.refresh() }
+            }
+            launch {
+                announcements.collect { InboxState.refresh() }
             }
             ch.subscribe()
         }

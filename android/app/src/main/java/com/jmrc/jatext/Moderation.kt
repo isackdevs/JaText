@@ -2,6 +2,8 @@ package com.jmrc.jatext
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
@@ -12,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -54,6 +59,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // Inbox, reports, and announcements. Every moderator action is checked again in the database.
@@ -91,6 +97,49 @@ fun SettingsActionRow(icon: ImageVector, label: String, dark: Boolean, onClick: 
     }
 }
 
+/** Unread inbox count shared by the Settings badge and the inbox sheet. */
+object InboxState {
+    var unread by mutableIntStateOf(0)
+        private set
+
+    suspend fun refresh() {
+        unread = runCatching { Repo.inboxUnreadCount() }.getOrDefault(unread)
+    }
+}
+
+/** Red glow on the Settings icon while anything in the inbox is unread. Put inside a Box. */
+@Composable
+fun BoxScope.InboxUnreadDot() {
+    AnimatedVisibility(
+        visible = InboxState.unread > 0,
+        modifier = Modifier.align(Alignment.TopEnd),
+        enter = scaleIn(tween(200)) + fadeIn(tween(200)),
+        exit = scaleOut(tween(200)) + fadeOut(tween(200)),
+    ) {
+        Box(
+            Modifier
+                .size(16.dp)
+                .drawBehind {
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(RedText.copy(alpha = 0.6f), RedText.copy(alpha = 0f)),
+                            center = center,
+                            radius = size.minDimension / 2f,
+                        ),
+                    )
+                    drawCircle(color = RedText, radius = 4.dp.toPx())
+                },
+        )
+    }
+}
+
+/** Owner name for an announcement: full name, then @username, then the app name. */
+private fun ownerName(p: PersonRef?): String {
+    p?.full_name?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    p?.username?.takeIf { it.isNotEmpty() }?.let { return "@$it" }
+    return "JaText"
+}
+
 private data class InboxItem(
     val key: String,
     val isNotice: Boolean,
@@ -98,6 +147,7 @@ private data class InboxItem(
     val title: String,
     val body: String,
     val createdAt: String,
+    val owner: PersonRef? = null,
 )
 
 /** Settings > Inbox. Notices are deleted. Announcements are hidden for me only. */
@@ -113,7 +163,7 @@ fun InboxDialog(me: ProfileRow, dark: Boolean, onClose: () -> Unit) {
         items = (
             notes.map { InboxItem("n-${it.id}", true, it.id, it.title, it.body, it.created_at) } +
                 anns.filter { it.id !in hidden }
-                    .map { InboxItem("a-${it.id}", false, it.id, it.title, it.body, it.created_at) }
+                    .map { InboxItem("a-${it.id}", false, it.id, it.title, it.body, it.created_at, it.owner) }
             ).sortedByDescending { parseMs(it.createdAt) }
     }
 
@@ -151,13 +201,45 @@ fun InboxDialog(me: ProfileRow, dark: Boolean, onClose: () -> Unit) {
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .clickable { openKey = if (expanded) null else item.key }
+                                    .clickable {
+                                        val opening = !expanded
+                                        openKey = if (opening) item.key else null
+                                        if (opening) scope.launch {
+                                            runCatching {
+                                                Repo.markInboxRead(if (item.isNotice) "notice" else "announcement", item.id)
+                                            }
+                                            InboxState.refresh()
+                                        }
+                                    }
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                if (!item.isNotice) {
+                                    Avatar(url = item.owner?.avatar_url, name = ownerName(item.owner), size = 34)
+                                    Spacer(Modifier.width(10.dp))
+                                }
                                 Column(Modifier.weight(1f)) {
                                     if (!item.isNotice) {
-                                        Text("ANNOUNCEMENT", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Blue)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                ownerName(item.owner),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Box(
+                                                Modifier
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(Blue.copy(alpha = 0.15f))
+                                                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                                            ) {
+                                                Text("OWNER", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Blue)
+                                            }
+                                        }
                                     }
                                     Text(
                                         item.title,
@@ -187,13 +269,11 @@ fun InboxDialog(me: ProfileRow, dark: Boolean, onClose: () -> Unit) {
                                 exit = shrinkVertically(tween(200)) + fadeOut(tween(160)),
                             ) {
                                 Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp)) {
-                                    if (item.body.isNotBlank()) {
-                                        Text(
-                                            item.body,
-                                            fontSize = 13.sp,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                                        )
-                                    }
+                                    Text(
+                                        item.body.ifBlank { "No details." },
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                    )
                                     Row(
                                         Modifier.fillMaxWidth().padding(top = 8.dp),
                                         horizontalArrangement = Arrangement.End,
@@ -209,6 +289,7 @@ fun InboxDialog(me: ProfileRow, dark: Boolean, onClose: () -> Unit) {
                                                             if (item.isNotice) Repo.deleteNotification(item.id)
                                                             else Repo.dismissAnnouncement(me.id, item.id)
                                                         }
+                                                        InboxState.refresh()
                                                     }
                                                 }
                                                 .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -235,6 +316,9 @@ fun ReportsDialog(dark: Boolean, onClose: () -> Unit) {
     var reports by remember { mutableStateOf<List<ReportRow>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    // Reports whose action was just applied. They collapse out, then leave the list.
+    var leaving by remember { mutableStateOf(setOf<String>()) }
 
     LaunchedEffect(reload) {
         runCatching { Repo.reports() }
@@ -272,12 +356,27 @@ fun ReportsDialog(dark: Boolean, onClose: () -> Unit) {
                     Text("No reports.", fontSize = 13.sp, color = muted, modifier = Modifier.padding(vertical = 16.dp))
                 } else {
                     list.forEach { r ->
-                        ReportCard(
-                            r = r,
-                            dark = dark,
-                            expanded = openId == r.id,
-                            onToggle = { openId = if (openId == r.id) null else r.id },
-                        ) { reload = reload + 1 }
+                        AnimatedVisibility(
+                            visible = r.id !in leaving,
+                            exit = shrinkVertically(tween(220)) + fadeOut(tween(200)),
+                        ) {
+                            ReportCard(
+                                r = r,
+                                dark = dark,
+                                expanded = openId == r.id,
+                                onToggle = { openId = if (openId == r.id) null else r.id },
+                            ) {
+                                // Applied: collapse this card out, then drop it and re-read,
+                                // so other reports on the same takedown disappear too.
+                                leaving = leaving + r.id
+                                scope.launch {
+                                    delay(260)
+                                    reports = reports?.filter { it.id != r.id }
+                                    leaving = leaving - r.id
+                                    reload = reload + 1
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -321,6 +420,8 @@ private fun ReportCard(
                 .padding(14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Avatar(url = r.reporter?.avatar_url, name = who(r.reporter), size = 34)
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     "Reported by " + who(r.reporter),

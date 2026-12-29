@@ -119,6 +119,8 @@ data class AnnouncementRow(
     val title: String,
     val body: String = "",
     val created_at: String,
+    /** The moderator who sent it, shown as the owner with an OWNER badge. */
+    val owner: PersonRef? = null,
 )
 
 @Serializable
@@ -127,12 +129,13 @@ data class DismissalRow(val announcement_id: String)
 @Serializable
 data class DismissalInsert(val user_id: String, val announcement_id: String)
 
-/** Name fields of a profile embedded in a report row. */
+/** Name and avatar fields of a profile embedded in a report or announcement row. */
 @Serializable
 data class PersonRef(
     val full_name: String? = null,
     val username: String? = null,
     val email: String? = null,
+    val avatar_url: String? = null,
 )
 
 @Serializable
@@ -354,14 +357,16 @@ object Repo {
         })
     }
 
+    /** Open reports only. A resolved report leaves the list. */
     suspend fun reports(): List<ReportRow> =
         supabase.from("message_reports").select(
             Columns.raw(
                 "id, content, created_at, status, resolution, " +
-                    "reporter:profiles!reporter_id(full_name, username, email), " +
-                    "reported:profiles!reported_user_id(full_name, username, email)"
+                    "reporter:profiles!reporter_id(full_name, username, email, avatar_url), " +
+                    "reported:profiles!reported_user_id(full_name, username, email, avatar_url)"
             )
         ) {
+            filter { eq("status", "open") }
             order("created_at", Order.DESCENDING)
             limit(200)
         }.decodeList<ReportRow>()
@@ -373,10 +378,27 @@ object Repo {
         }.decodeList<NotificationRow>()
 
     suspend fun announcements(): List<AnnouncementRow> =
-        supabase.from("announcements").select {
+        supabase.from("announcements").select(
+            Columns.raw(
+                "id, title, body, created_at, " +
+                    "owner:profiles!created_by(full_name, username, email, avatar_url)"
+            )
+        ) {
             order("created_at", Order.DESCENDING)
             limit(100)
         }.decodeList<AnnouncementRow>()
+
+    /** Opening an item marks it read. [kind] is "notice" or "announcement". */
+    suspend fun markInboxRead(kind: String, id: String) {
+        supabase.postgrest.rpc("mark_inbox_read", buildJsonObject {
+            put("p_kind", kind)
+            put("p_id", id)
+        })
+    }
+
+    /** Unread notices plus announcements I have neither read nor deleted. */
+    suspend fun inboxUnreadCount(): Int =
+        supabase.postgrest.rpc("inbox_unread_count").decodeAs<Int>()
 
     suspend fun dismissedAnnouncementIds(): List<String> =
         supabase.from("announcement_dismissals").select().decodeList<DismissalRow>()
