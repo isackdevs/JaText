@@ -14,7 +14,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.core.animateColorAsState
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.text.font.FontStyle
@@ -668,11 +668,8 @@ fun ChatScreen(
                                     .border(1.5.dp, ringColor, CircleShape),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                AnimatedVisibility(
-                                    visible = isSelected,
-                                    enter = fadeIn(tween(120)) + scaleIn(tween(120), initialScale = 0.4f),
-                                    exit = fadeOut(tween(90)),
-                                ) {
+                                // The circle's fill and ring animate; the check appears with it.
+                                if (isSelected) {
                                     Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
                                 }
                             }
