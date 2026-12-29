@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.Intent
 import io.github.jan.supabase.auth.handleDeeplinks
 import io.github.jan.supabase.auth.status.SessionStatus
+import io.github.jan.supabase.realtime.Realtime
+import io.github.jan.supabase.realtime.realtime
+import kotlinx.coroutines.flow.filter
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -44,11 +47,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var rtJob: Job? = null
 
     init {
+        // Every time the socket connects, hand it the current token. Re-joins after a
+        // reconnect or a token refresh would otherwise use an old or anon token.
+        viewModelScope.launch {
+            supabase.realtime.status
+                .filter { it == Realtime.Status.CONNECTED }
+                .collect { runCatching { supabase.realtime.setAuth() } }
+        }
         // Session state drives the whole app: signed in loads data, signed out shows login.
         viewModelScope.launch {
             supabase.auth.sessionStatus.collect { status ->
                 when (status) {
-                    is SessionStatus.Authenticated -> refresh()
+                    is SessionStatus.Authenticated -> {
+                        runCatching { supabase.realtime.setAuth(status.session.accessToken) }
+                        refresh()
+                    }
                     is SessionStatus.NotAuthenticated -> {
                         rtJob?.cancel()
                         rtJob = null
