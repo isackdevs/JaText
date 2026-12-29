@@ -1,7 +1,30 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowUp, AudioLines, ChevronRight, Video } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  ArrowLeft,
+  ArrowUp,
+  AudioLines,
+  Check,
+  ChevronRight,
+  Copy,
+  Flag,
+  Forward,
+  Pin,
+  Reply,
+  Star,
+  Trash2,
+  Video,
+  X,
+  CheckSquare,
+} from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import Avatar from "@/components/Avatar";
 import PeopleModal from "@/components/PeopleModal";
@@ -12,6 +35,23 @@ import type { ChatMessage, Conversation, UserInfo } from "@/types";
 const THIRTY_MIN = 30 * 60 * 1000;
 const TYPING_INTERVAL_MS = 1800;
 const TYPING_VISIBLE_MS = 2600;
+const UNDO_MS = 5000;
+const LONG_PRESS_MS = 450;
+const MSG_COLS = "id, sender_id, content, created_at, reply_to";
+
+/** Database id of a message (optimistic copies keep the real id in real_id). */
+const dbId = (m: ChatMessage) => m.real_id ?? m.id;
+
+type Pending = { ids: string[]; mode: "everyone" | "me" };
+type MenuState = { msg: ChatMessage; x: number; y: number };
+type UnsendFlow =
+  | { ids: string[]; step: "choose"; scope: "menu" }
+  | {
+      ids: string[];
+      step: "confirm";
+      mode: "everyone" | "me";
+      scope: "menu" | "select";
+    };
 
 function nameOf(p: { full_name?: string | null; email?: string | null }) {
   if (p.full_name && p.full_name.trim().length > 0) return p.full_name.trim();
@@ -22,14 +62,23 @@ function nameOf(p: { full_name?: string | null; email?: string | null }) {
 const sideBtn =
   "flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-black/5 bg-white/70 text-black/60 shadow-[0_4px_16px_rgba(0,0,0,0.08)] backdrop-blur-xl transition-transform duration-150 hover:scale-105 active:scale-95 dark:border-white/10 dark:bg-white/10 dark:text-white/70";
 
+const btnPrimary =
+  "w-full rounded-2xl bg-gradient-to-b from-[#1A88FF] to-[#007AFF] py-2.5 text-[15px] font-semibold text-white shadow-[0_2px_10px_rgba(0,122,255,0.30)] transition-transform active:scale-[0.98]";
+const btnDanger =
+  "w-full rounded-2xl bg-red-500 py-2.5 text-[15px] font-semibold text-white shadow-[0_2px_10px_rgba(239,68,68,0.30)] transition-transform active:scale-[0.98]";
+const btnPlain =
+  "w-full rounded-2xl bg-black/5 py-2.5 text-[15px] font-semibold text-[#1D1D1F] transition-transform active:scale-[0.98] dark:bg-white/10 dark:text-white";
+
 export default function ChatWindow({
   user,
   conversation,
+  conversations,
   onBack,
   onOpenChat,
 }: {
   user: UserInfo;
   conversation: Conversation;
+  conversations: Conversation[];
   onBack: () => void;
   onOpenChat: (id: string, profile: Conversation["other"]) => void;
 }) {
@@ -40,11 +89,26 @@ export default function ChatWindow({
   const [otherTyping, setOtherTyping] = useState(false);
   const [showPeople, setShowPeople] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
+  const [closing, setClosing] = useState(false);
+
+  // Message actions.
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const [menu, setMenu] = useState<MenuState | null>(null);
+  const [replyTo, setReplyTo] = useState<ChatMessage | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [unsend, setUnsend] = useState<UnsendFlow | null>(null);
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [forwardText, setForwardText] = useState<string | null>(null);
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const typingSentAt = useRef(0);
   const typingHideTimer = useRef<number | null>(null);
+  const pendingRef = useRef<Pending | null>(null);
+  const undoTimer = useRef<number | null>(null);
+  const touchTimer = useRef<number | null>(null);
 
   // Load history once per conversation, then stream new messages live.
   useEffect(() => {
@@ -56,12 +120,18 @@ export default function ChatWindow({
     const load = async () => {
       const { data } = await supabase
         .from("messages")
-        .select("id, sender_id, content, created_at")
+        .select(MSG_COLS)
         .eq("conversation_id", conversation.id)
         .order("created_at", { ascending: true })
         .limit(500);
+      const { data: hideRows } = await supabase
+        .from("message_hides")
+        .select("message_id");
       if (!cancelled) {
         setMessages((data ?? []) as ChatMessage[]);
+        setHidden(
+          new Set((hideRows ?? []).map((r) => r.message_id as string))
+        );
         setLoaded(true);
       }
     };
@@ -92,6 +162,18 @@ export default function ChatWindow({
               x.id === m.id || x.real_id === m.id ? { ...x, pending: false } : x
             );
           });
+        }
+      )
+      // Unsends from either side. Delete events only carry the id.
+      .on(
+        "postgres_changes",
+        { event: "DELETE", schema: "public", table: "messages" },
+        (payload) => {
+          const old = payload.old as { id?: string };
+          if (!old?.id) return;
+          setMessages((prev) =>
+            prev.filter((x) => x.id !== old.id && x.real_id !== old.id)
+          );
         }
       )
       // Typing indicator over realtime broadcast: no database writes.
@@ -130,7 +212,7 @@ export default function ChatWindow({
       if (document.visibilityState !== "visible") return;
       const { data } = await supabase
         .from("messages")
-        .select("id, sender_id, content, created_at")
+        .select(MSG_COLS)
         .eq("conversation_id", conversation.id)
         .order("created_at", { ascending: true })
         .limit(500);
@@ -163,12 +245,91 @@ export default function ChatWindow({
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, loaded, otherTyping]);
 
+  // Escape closes the menu and any sheet.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setMenu(null);
+      setUnsend(null);
+      setForwardText(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Commit a pending unsend: delete for everyone, or hide for me.
+  const commitPending = useCallback(async () => {
+    const p = pendingRef.current;
+    if (!p) return;
+    pendingRef.current = null;
+    if (undoTimer.current) {
+      window.clearTimeout(undoTimer.current);
+      undoTimer.current = null;
+    }
+    setPending(null);
+
+    if (p.mode === "everyone") {
+      const { error } = await supabase
+        .from("messages")
+        .delete()
+        .in("id", p.ids)
+        .eq("sender_id", user.id);
+      if (error) console.error("Unsend failed:", error.message);
+      setMessages((prev) =>
+        prev.filter((m) => !p.ids.includes(dbId(m)))
+      );
+    } else {
+      const rows = p.ids.map((message_id) => ({
+        user_id: user.id,
+        message_id,
+      }));
+      const { error } = await supabase
+        .from("message_hides")
+        .upsert(rows, { onConflict: "user_id,message_id", ignoreDuplicates: true });
+      if (error) console.error("Hide failed:", error.message);
+      setHidden((prev) => new Set([...prev, ...p.ids]));
+    }
+  }, [supabase, user.id]);
+
+  // Start the 5-second undo window for an unsend.
+  const scheduleUnsend = useCallback(
+    (ids: string[], mode: "everyone" | "me") => {
+      if (pendingRef.current) void commitPending();
+      const p: Pending = { ids, mode };
+      pendingRef.current = p;
+      setPending(p);
+      undoTimer.current = window.setTimeout(() => void commitPending(), UNDO_MS);
+    },
+    [commitPending]
+  );
+
+  const undoUnsend = () => {
+    if (undoTimer.current) window.clearTimeout(undoTimer.current);
+    undoTimer.current = null;
+    pendingRef.current = null;
+    setPending(null);
+  };
+
+  // Leaving the chat finishes any unsend still waiting on its timer.
+  useEffect(() => {
+    return () => {
+      void commitPending();
+    };
+  }, [commitPending]);
+
   const send = useCallback(
-    async (contentOverride?: string) => {
+    async (contentOverride?: string, replyOverride?: string | null) => {
       const content = (contentOverride ?? text).trim();
       if (!content) return;
-      if (!contentOverride) {
+      const parent =
+        contentOverride === undefined
+          ? replyTo
+            ? dbId(replyTo)
+            : null
+          : (replyOverride ?? null);
+      if (contentOverride === undefined) {
         setText("");
+        setReplyTo(null);
         if (taRef.current) taRef.current.style.height = "auto";
       }
 
@@ -178,6 +339,7 @@ export default function ChatWindow({
         sender_id: user.id,
         content,
         created_at: new Date().toISOString(),
+        reply_to: parent,
         pending: true,
       };
       setMessages((prev) => [...prev, temp]);
@@ -188,8 +350,9 @@ export default function ChatWindow({
           conversation_id: conversation.id,
           sender_id: user.id,
           content,
+          reply_to: parent,
         })
-        .select("id, sender_id, content, created_at")
+        .select(MSG_COLS)
         .single();
 
       if (error) {
@@ -225,12 +388,19 @@ export default function ChatWindow({
         );
       });
     },
-    [text, conversation.id, user.id, supabase]
+    [text, replyTo, conversation.id, user.id, supabase]
   );
 
   const retry = (failed: ChatMessage) => {
     setMessages((prev) => prev.filter((m) => m.id !== failed.id));
-    void send(failed.content);
+    void send(failed.content, failed.reply_to ?? null);
+  };
+
+  const forwardTo = async (convId: string, content: string) => {
+    const { error } = await supabase
+      .from("messages")
+      .insert({ conversation_id: convId, sender_id: user.id, content });
+    if (error) console.error("Forward failed:", error.message);
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -270,15 +440,165 @@ export default function ChatWindow({
     return null;
   };
 
+  const goBack = () => {
+    if (closing) return;
+    setClosing(true);
+    window.setTimeout(onBack, 240);
+  };
+
   const other = conversation.other;
 
+  // Messages shown in the list: not unsent-for-me, not waiting on undo.
+  const visible = messages.filter((m) => {
+    const id = dbId(m);
+    return !hidden.has(id) && !(pending && pending.ids.includes(id));
+  });
+  const visibleIds = new Set(visible.map(dbId));
+  const byId = new Map(messages.map((m) => [dbId(m), m]));
+
+  const openMenu = (m: ChatMessage, x: number, y: number) => {
+    if (m.pending || m.failed || selectMode) return;
+    setMenu({ msg: m, x, y });
+  };
+
+  const cancelTouch = () => {
+    if (touchTimer.current) window.clearTimeout(touchTimer.current);
+    touchTimer.current = null;
+  };
+
+  const toggleSelect = (m: ChatMessage) => {
+    const id = dbId(m);
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const startSelect = (m: ChatMessage) => {
+    setMenu(null);
+    setSelectMode(true);
+    setSelected(new Set([dbId(m)]));
+  };
+
+  const exitSelect = () => {
+    setSelectMode(false);
+    setSelected(new Set());
+  };
+
+  // Menu actions for one message.
+  const menuItems = (m: ChatMessage) => {
+    const mine = m.sender_id === user.id;
+    const soon = (label: string, icon: ReactNode) => ({
+      key: label,
+      label,
+      icon,
+      soon: true,
+      danger: false,
+      run: () => {},
+    });
+    const item = (
+      label: string,
+      icon: ReactNode,
+      run: () => void,
+      danger = false
+    ) => ({ key: label, label, icon, soon: false, danger, run });
+
+    const common = [
+      item("Reply", <Reply key="r" size={16} />, () => {
+        setMenu(null);
+        setReplyTo(m);
+        taRef.current?.focus();
+      }),
+      item("Copy", <Copy key="c" size={16} />, () => {
+        setMenu(null);
+        void navigator.clipboard?.writeText(m.content);
+      }),
+      item("Forward", <Forward key="f" size={16} />, () => {
+        setMenu(null);
+        setForwardText(m.content);
+      }),
+      soon("Pin", <Pin key="p" size={16} />),
+      soon("Star", <Star key="s" size={16} />),
+      item("Select", <CheckSquare key="sel" size={16} />, () => startSelect(m)),
+    ];
+
+    if (mine) {
+      return [
+        ...common,
+        item(
+          "Unsend...",
+          <Trash2 key="u" size={16} />,
+          () => {
+            setMenu(null);
+            setUnsend({ ids: [dbId(m)], step: "choose", scope: "menu" });
+          },
+          true
+        ),
+      ];
+    }
+    return [
+      ...common,
+      soon("Report", <Flag key="rp" size={16} />),
+      item(
+        "Unsend for me",
+        <Trash2 key="ufm" size={16} />,
+        () => {
+          setMenu(null);
+          scheduleUnsend([dbId(m)], "me");
+        },
+        true
+      ),
+    ];
+  };
+
+  // Unsend flow from select mode: own-only means "for everyone".
+  const startSelectUnsend = () => {
+    const ids = Array.from(selected);
+    if (ids.length === 0) return;
+    const chosen = messages.filter((m) => selected.has(dbId(m)));
+    const allMine = chosen.length > 0 && chosen.every((m) => m.sender_id === user.id);
+    setUnsend({
+      ids,
+      step: "confirm",
+      mode: allMine ? "everyone" : "me",
+      scope: "select",
+    });
+  };
+
+  const confirmUnsend = () => {
+    if (!unsend || unsend.step !== "confirm") return;
+    const { ids, mode, scope } = unsend;
+    setUnsend(null);
+    if (scope === "select") exitSelect();
+    scheduleUnsend(ids, mode);
+  };
+
+  const menuPos = (x: number, y: number, count: number) => {
+    if (typeof window === "undefined") return { left: x, top: y };
+    const h = count * 44 + 16;
+    return {
+      left: Math.max(8, Math.min(x, window.innerWidth - 232)),
+      top: Math.max(8, Math.min(y, window.innerHeight - h - 8)),
+    };
+  };
+
+  const replySnippet = replyTo ? replyTo.content : "";
+
   return (
-    <div className="relative h-full w-full animate-[jatext-fade-in_0.25s_ease-out] md:animate-[jatext-slide-in-right_0.3s_cubic-bezier(0.22,1,0.36,1)]">
+    <div
+      className={`relative h-full w-full ${
+        closing
+          ? "animate-[jatext-slide-out-right_0.24s_ease-in_forwards]"
+          : "animate-[jatext-slide-in-right_0.3s_cubic-bezier(0.22,1,0.36,1)]"
+      }`}
+    >
       {/* Centered floating contact pill (iMessage style) */}
       <header className="absolute inset-x-0 top-[max(2.5rem,env(safe-area-inset-top))] z-20 px-3">
         <div className="relative mx-auto flex max-w-2xl justify-center">
           <button
-            onClick={onBack}
+            onClick={goBack}
             title="Back"
             className={`${sideBtn} absolute left-0 top-0.5 md:hidden`}
           >
@@ -328,7 +648,7 @@ export default function ChatWindow({
         ref={scrollRef}
         className="absolute inset-0 transform-gpu overscroll-contain overflow-y-auto px-4 pb-[max(7rem,env(safe-area-inset-bottom))] pt-[max(8rem,env(safe-area-inset-top))] md:px-8"
       >
-        {loaded && messages.length === 0 && (
+        {loaded && visible.length === 0 && (
           <div className="flex h-full animate-[jatext-fade-in_0.3s_ease-out] items-center justify-center">
             <div className="text-center">
               <div className="text-[15px] font-medium text-black/50 dark:text-white/50">
@@ -346,11 +666,13 @@ export default function ChatWindow({
           </div>
         )}
 
-        {messages.map((m, i) => {
-          const prev = messages[i - 1];
-          const next = messages[i + 1];
+        {visible.map((m, i) => {
+          const prev = visible[i - 1];
+          const next = visible[i + 1];
           const mine = m.sender_id === user.id;
           const cd = new Date(m.created_at);
+          const id = dbId(m);
+          const isSelected = selectMode && selected.has(id);
 
           const prevGap = prev
             ? cd.getTime() - new Date(prev.created_at).getTime() > THIRTY_MIN ||
@@ -365,31 +687,86 @@ export default function ChatWindow({
           const endGroup = !next || next.sender_id !== m.sender_id || nextGap;
           const label = dividerLabel(prev, m);
 
+          // Quoted parent for replies. Missing or hidden parents read as unavailable.
+          const quoted = m.reply_to ? byId.get(m.reply_to) : undefined;
+          const quoteGone = !!m.reply_to && !(quoted && visibleIds.has(m.reply_to));
+
           return (
-            <div
-              key={m.id}
-              className="animate-[jatext-pop-in_0.22s_ease-out]"
-            >
+            <div key={m.id} className="animate-[jatext-pop-in_0.22s_ease-out]">
               {label && (
                 <div className="py-3 text-center text-[11px] font-medium text-black/40 dark:text-white/40">
                   {label}
                 </div>
               )}
               <div
-                className={`flex ${mine ? "justify-end" : "justify-start"} ${
-                  startGroup ? "mt-1" : "mt-0.5"
-                }`}
+                onClick={selectMode && !m.pending ? () => toggleSelect(m) : undefined}
+                className={`flex items-center gap-2 ${
+                  mine ? "justify-end" : "justify-start"
+                } ${startGroup ? "mt-1" : "mt-0.5"}`}
               >
+                {selectMode && (
+                  <span
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
+                      isSelected
+                        ? "border-[#007AFF] bg-[#007AFF] text-white"
+                        : "border-black/25 dark:border-white/30"
+                    }`}
+                  >
+                    {isSelected && <Check size={12} />}
+                  </span>
+                )}
                 <div className="max-w-[75%] md:max-w-[65%]">
+                  {m.reply_to && (
+                    <div
+                      className={`mb-1 rounded-xl border-l-2 px-2.5 py-1 text-[12px] leading-snug ${
+                        mine
+                          ? "ml-auto border-white/70 bg-black/10 text-black/60 dark:bg-white/15 dark:text-white/80"
+                          : "border-[#007AFF] bg-black/5 text-black/60 dark:bg-white/10 dark:text-white/70"
+                      }`}
+                    >
+                      {quoteGone || !quoted ? (
+                        <div className="italic">Original message unavailable</div>
+                      ) : (
+                        <>
+                          <div className="font-semibold">
+                            {quoted.sender_id === user.id ? "You" : nameOf(other)}
+                          </div>
+                          <div className="line-clamp-2 break-words">
+                            {quoted.content}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
                   <div
-                    onClick={mine && m.failed ? () => retry(m) : undefined}
-                    className={`whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[15px] leading-snug ${
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      openMenu(m, e.clientX, e.clientY);
+                    }}
+                    onTouchStart={(e) => {
+                      if (selectMode || m.pending) return;
+                      const t = e.touches[0];
+                      const x = t.clientX;
+                      const y = t.clientY;
+                      cancelTouch();
+                      touchTimer.current = window.setTimeout(
+                        () => openMenu(m, x, y),
+                        LONG_PRESS_MS
+                      );
+                    }}
+                    onTouchMove={cancelTouch}
+                    onTouchEnd={cancelTouch}
+                    onTouchCancel={cancelTouch}
+                    onClick={
+                      mine && m.failed ? () => retry(m) : undefined
+                    }
+                    className={`select-none whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[15px] leading-snug [-webkit-touch-callout:none] ${
                       mine
                         ? `bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.30)] ${endGroup ? "rounded-br-sm" : ""}`
                         : `border border-black/5 bg-white/85 text-[#1D1D1F] shadow-[0_2px_10px_rgba(0,0,0,0.05)] backdrop-blur-md dark:border-white/10 dark:bg-white/10 dark:text-white ${endGroup ? "rounded-bl-sm" : ""}`
                     } ${m.pending && !m.failed ? "opacity-70" : ""} ${
                       m.failed ? "cursor-pointer ring-1 ring-red-400" : ""
-                    }`}
+                    } ${isSelected ? "ring-2 ring-[#007AFF]" : ""}`}
                   >
                     {m.content}
                   </div>
@@ -420,52 +797,255 @@ export default function ChatWindow({
         )}
       </div>
 
-      {/* Centered liquid glass input pill (iMessage style) */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void send();
-        }}
-        className="absolute inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex justify-center px-3"
-      >
-        <div className="flex w-full max-w-xl transform-gpu items-end gap-2 rounded-full border border-white/60 bg-white/75 py-2 pl-2 pr-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1a1d22]/85 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_32px_rgba(0,0,0,0.5)]">
-          <button
-            type="button"
-            onClick={() => setShowPeople(true)}
-            title="Add friends"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/5 text-black/55 transition-transform duration-150 hover:scale-105 active:scale-90 dark:bg-white/10 dark:text-white/60"
-          >
-            <PlusIcon />
-          </button>
-          <textarea
-            ref={taRef}
-            rows={1}
-            value={text}
-            onChange={onChange}
-            onKeyDown={onKeyDown}
-            placeholder="Message"
-            className="max-h-40 flex-1 resize-none bg-transparent px-1 py-1.5 text-[16px] text-[#1D1D1F] outline-none placeholder:text-black/30 dark:text-white dark:placeholder:text-white/30"
+      {/* Undo bar for unsend (5 seconds) */}
+      {pending && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-[calc(max(1rem,env(safe-area-inset-bottom))+5.5rem)] z-30 flex justify-center px-3">
+          <UndoToast
+            key={`${pending.mode}-${pending.ids.join(",")}`}
+            label={
+              pending.mode === "everyone"
+                ? "Unsent for everyone"
+                : "Unsent for you"
+            }
+            onUndo={undoUnsend}
           />
-          {text.trim().length > 0 ? (
-            <button
-              type="submit"
-              title="Send"
-              className="flex h-9 w-9 shrink-0 animate-[jatext-pop-in_0.15s_ease-out] items-center justify-center rounded-full bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.35)]"
-            >
-              <ArrowUp size={18} />
-            </button>
-          ) : (
+        </div>
+      )}
+
+      {/* Input pill, or the select bar while selecting messages */}
+      {selectMode ? (
+        <div className="absolute inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex justify-center px-3">
+          <div className="flex w-full max-w-xl items-center justify-between gap-2 rounded-full border border-white/60 bg-white/85 py-2 pl-3 pr-2 shadow-[0_8px_32px_rgba(0,0,0,0.08)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1a1d22]/90">
             <button
               type="button"
-              onClick={() => taRef.current?.focus()}
-              title="Voice messages coming soon"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-black/45 transition-colors hover:bg-black/5 dark:text-white/45 dark:hover:bg-white/10"
+              onClick={exitSelect}
+              className="rounded-full px-3 py-1.5 text-[15px] font-medium text-[#007AFF]"
             >
-              <AudioLines size={19} />
+              Cancel
             </button>
-          )}
+            <span className="text-[14px] font-medium text-black/60 dark:text-white/60">
+              {selected.size} selected
+            </span>
+            <button
+              type="button"
+              disabled={selected.size === 0}
+              onClick={startSelectUnsend}
+              className="flex items-center gap-1.5 rounded-full bg-red-500 px-4 py-1.5 text-[14px] font-semibold text-white shadow-[0_2px_10px_rgba(239,68,68,0.30)] disabled:opacity-40"
+            >
+              <Trash2 size={14} />
+              Unsend
+            </button>
+          </div>
         </div>
-      </form>
+      ) : (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void send();
+          }}
+          className="absolute inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex flex-col items-center gap-2 px-3"
+        >
+          {replyTo && (
+            <div className="flex w-full max-w-xl animate-[jatext-pop-in_0.18s_ease-out] items-center gap-2 rounded-2xl border border-white/60 bg-white/85 px-3 py-2 shadow-[0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1a1d22]/90">
+              <div className="min-w-0 flex-1 border-l-2 border-[#007AFF] pl-2">
+                <div className="text-[12px] font-semibold text-[#007AFF]">
+                  Replying to{" "}
+                  {replyTo.sender_id === user.id ? "yourself" : nameOf(other)}
+                </div>
+                <div className="truncate text-[13px] text-black/60 dark:text-white/60">
+                  {replySnippet}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReplyTo(null)}
+                title="Cancel reply"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-black/5 text-black/55 dark:bg-white/10 dark:text-white/60"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+          <div className="flex w-full max-w-xl transform-gpu items-end gap-2 rounded-full border border-white/60 bg-white/75 py-2 pl-2 pr-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1a1d22]/85 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_32px_rgba(0,0,0,0.5)]">
+            <button
+              type="button"
+              onClick={() => setShowPeople(true)}
+              title="Add friends"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/5 text-black/55 transition-transform duration-150 hover:scale-105 active:scale-90 dark:bg-white/10 dark:text-white/60"
+            >
+              <PlusIcon />
+            </button>
+            <textarea
+              ref={taRef}
+              rows={1}
+              value={text}
+              onChange={onChange}
+              onKeyDown={onKeyDown}
+              placeholder="Message"
+              className="max-h-40 flex-1 resize-none bg-transparent px-1 py-1.5 text-[16px] text-[#1D1D1F] outline-none placeholder:text-black/30 dark:text-white dark:placeholder:text-white/30"
+            />
+            {text.trim().length > 0 ? (
+              <button
+                type="submit"
+                title="Send"
+                className="flex h-9 w-9 shrink-0 animate-[jatext-pop-in_0.15s_ease-out] items-center justify-center rounded-full bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.35)]"
+              >
+                <ArrowUp size={18} />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => taRef.current?.focus()}
+                title="Voice messages coming soon"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-black/45 transition-colors hover:bg-black/5 dark:text-white/45 dark:hover:bg-white/10"
+              >
+                <AudioLines size={19} />
+              </button>
+            )}
+          </div>
+        </form>
+      )}
+
+      {/* Long-press / right-click menu */}
+      {menu && (
+        <div
+          className="fixed inset-0 z-50"
+          onClick={() => setMenu(null)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setMenu(null);
+          }}
+        >
+          {(() => {
+            const items = menuItems(menu.msg);
+            const pos = menuPos(menu.x, menu.y, items.length);
+            return (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                style={{ left: pos.left, top: pos.top }}
+                className="fixed w-56 animate-[jatext-pop-in_0.18s_ease-out] overflow-hidden rounded-2xl border border-black/5 bg-white/92 py-1 shadow-[0_18px_50px_rgba(0,0,0,0.22)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1c1f24]/95"
+              >
+                {items.map((it) => (
+                  <button
+                    key={it.key}
+                    type="button"
+                    disabled={it.soon}
+                    onClick={it.run}
+                    className={`flex h-11 w-full items-center justify-between px-4 text-[15px] transition-colors ${
+                      it.soon
+                        ? "cursor-default text-black/35 dark:text-white/35"
+                        : it.danger
+                          ? "text-red-500 hover:bg-red-500/10"
+                          : "text-[#1D1D1F] hover:bg-black/5 dark:text-white dark:hover:bg-white/10"
+                    }`}
+                  >
+                    <span>{it.label}</span>
+                    {it.soon ? (
+                      <span className="text-[11px] font-medium">Soon</span>
+                    ) : (
+                      <span className="opacity-70">{it.icon}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* Unsend: choose scope (from the message menu) */}
+      {unsend && unsend.step === "choose" && (
+        <Sheet title="Do you want to..." onClose={() => setUnsend(null)}>
+          <button
+            type="button"
+            className={btnDanger}
+            onClick={() =>
+              setUnsend({
+                ids: unsend.ids,
+                step: "confirm",
+                mode: "everyone",
+                scope: "menu",
+              })
+            }
+          >
+            Unsend for everyone
+          </button>
+          <button
+            type="button"
+            className={btnPlain}
+            onClick={() =>
+              setUnsend({
+                ids: unsend.ids,
+                step: "confirm",
+                mode: "me",
+                scope: "menu",
+              })
+            }
+          >
+            Unsend for me
+          </button>
+          <button
+            type="button"
+            onClick={() => setUnsend(null)}
+            className="py-2 text-[15px] font-medium text-[#007AFF]"
+          >
+            Cancel
+          </button>
+        </Sheet>
+      )}
+
+      {/* Unsend: final yes / no */}
+      {unsend && unsend.step === "confirm" && (
+        <Sheet
+          title={
+            unsend.scope === "menu"
+              ? `Are you sure to unsend for ${unsend.mode === "everyone" ? "everyone" : "me"}?`
+              : `Unsend for ${unsend.mode === "everyone" ? "everyone" : "me"}?`
+          }
+          onClose={() => setUnsend(null)}
+        >
+          <button type="button" className={btnDanger} onClick={confirmUnsend}>
+            Yes
+          </button>
+          <button
+            type="button"
+            className={btnPlain}
+            onClick={() => setUnsend(null)}
+          >
+            No
+          </button>
+        </Sheet>
+      )}
+
+      {/* Forward: pick a conversation */}
+      {forwardText !== null && (
+        <Sheet title="Forward to..." onClose={() => setForwardText(null)}>
+          <div className="flex max-h-72 flex-col gap-2 overflow-y-auto">
+            {conversations
+              .filter((c) => c.id !== conversation.id)
+              .map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={btnPlain}
+                  onClick={() => {
+                    const content = forwardText;
+                    setForwardText(null);
+                    void forwardTo(c.id, content);
+                  }}
+                >
+                  {nameOf(c.other)}
+                </button>
+              ))}
+            {conversations.filter((c) => c.id !== conversation.id).length ===
+              0 && (
+              <div className="py-2 text-center text-[13px] text-black/50 dark:text-white/50">
+                No other chats yet.
+              </div>
+            )}
+          </div>
+        </Sheet>
+      )}
 
       {showPeople && (
         <PeopleModal
@@ -482,6 +1062,62 @@ export default function ChatWindow({
           onClose={() => setShowProfile(false)}
         />
       )}
+    </div>
+  );
+}
+
+function Sheet({
+  title,
+  onClose,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex animate-[jatext-fade-in_0.15s_ease-out] items-center justify-center bg-black/25 px-4"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-sm animate-[jatext-modal-in_0.22s_cubic-bezier(0.22,1,0.36,1)] rounded-3xl border border-white/60 bg-white/92 p-5 shadow-[0_20px_60px_rgba(0,0,0,0.25)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1c1f24]/95"
+      >
+        <div className="text-center text-[16px] font-semibold text-[#1D1D1F] dark:text-white">
+          {title}
+        </div>
+        <div className="mt-4 flex flex-col gap-2">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+/** Shows a shrinking bar for the undo window. */
+function UndoToast({ label, onUndo }: { label: string; onUndo: () => void }) {
+  const [w, setW] = useState(100);
+  useEffect(() => {
+    const t = window.setTimeout(() => setW(0), 30);
+    return () => window.clearTimeout(t);
+  }, []);
+  return (
+    <div className="pointer-events-auto flex w-64 animate-[jatext-pop-in_0.2s_ease-out] flex-col overflow-hidden rounded-2xl border border-black/5 bg-white/92 shadow-[0_12px_40px_rgba(0,0,0,0.18)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1c1f24]/95">
+      <div className="flex items-center justify-between px-4 py-2.5 text-[14px] text-[#1D1D1F] dark:text-white">
+        <span>{label}</span>
+        <button
+          type="button"
+          onClick={onUndo}
+          className="font-semibold text-[#007AFF]"
+        >
+          Undo
+        </button>
+      </div>
+      <div className="h-[3px] w-full bg-black/5 dark:bg-white/10">
+        <div
+          className="h-full bg-[#007AFF]"
+          style={{ width: `${w}%`, transition: `width ${UNDO_MS}ms linear` }}
+        />
+      </div>
     </div>
   );
 }

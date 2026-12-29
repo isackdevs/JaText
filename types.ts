@@ -42,6 +42,8 @@ export interface ChatMessage {
   content: string;
   created_at: string;
   conversation_id?: string;
+  /** Message this one replies to (database id). */
+  reply_to?: string | null;
   pending?: boolean;
   failed?: boolean;
 }

@@ -100,6 +100,17 @@ html.dark {
   }
 }
 
+@keyframes jatext-slide-out-right {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+
 @keyframes jatext-modal-out {
   from {
     opacity: 1;
