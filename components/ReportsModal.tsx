@@ -1,0 +1,192 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { createClient } from "@/utils/supabase/client";
+import GlassModal from "@/components/GlassModal";
+import { dayLabel, timeShort } from "@/utils/format";
+
+type Sanction = "none" | "timeout" | "ban";
+type Unit = "minutes" | "hours" | "days" | "months" | "years";
+
+interface Person {
+  full_name: string | null;
+  username: string | null;
+  email: string | null;
+}
+
+interface ReportRow {
+  id: string;
+  content: string;
+  created_at: string;
+  status: "open" | "resolved";
+  resolution: string | null;
+  reporter: Person | null;
+  reported: Person | null;
+}
+
+function who(p: Person | null): string {
+  if (!p) return "Removed user";
+  if (p.full_name && p.full_name.trim()) return p.full_name.trim();
+  if (p.username) return `@${p.username}`;
+  if (p.email) return p.email.split("@")[0];
+  return "Unnamed";
+}
+
+/** Moderators only. The database checks the same thing for every action here. */
+export default function ReportsModal({ onClose }: { onClose: () => void }) {
+  const supabase = useMemo(() => createClient(), []);
+  const [reports, setReports] = useState<ReportRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const { data, error } = await supabase
+      .from("message_reports")
+      .select(
+        "id, content, created_at, status, resolution, reporter:profiles!reporter_id(full_name, username, email), reported:profiles!reported_user_id(full_name, username, email)"
+      )
+      .order("created_at", { ascending: false })
+      .limit(200);
+    if (error) {
+      setError(error.message);
+      setReports([]);
+      return;
+    }
+    setReports((data ?? []) as unknown as ReportRow[]);
+  }, [supabase]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  return (
+    <GlassModal title="Reports" onClose={onClose} width={440}>
+      <div className="max-h-[72vh] overflow-y-auto overscroll-contain px-4 pb-4">
+        {error && (
+          <div className="mb-2 rounded-xl bg-red-500/10 px-3 py-2 text-[13px] text-red-600 dark:text-red-400">
+            {error}
+          </div>
+        )}
+        {reports === null && (
+          <div className="py-10 text-center text-[13px] text-black/40 dark:text-white/40">Loading...</div>
+        )}
+        {reports !== null && reports.length === 0 && !error && (
+          <div className="py-10 text-center text-[13px] text-black/40 dark:text-white/40">No reports.</div>
+        )}
+        <div className="flex flex-col gap-3">
+          {reports?.map((r) => (
+            <ReportCard key={r.id} report={r} onApplied={() => void load()} />
+          ))}
+        </div>
+      </div>
+    </GlassModal>
+  );
+}
+
+function ReportCard({ report, onApplied }: { report: ReportRow; onApplied: () => void }) {
+  const supabase = useMemo(() => createClient(), []);
+  const [takedown, setTakedown] = useState(true);
+  const [sanction, setSanction] = useState<Sanction>("none");
+  const [amount, setAmount] = useState("1");
+  const [unit, setUnit] = useState<Unit>("days");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const open = report.status === "open";
+
+  const apply = async () => {
+    setErr(null);
+    const n = Number(amount);
+    if (sanction !== "none" && (!Number.isInteger(n) || n < 1 || n > 1000)) {
+      setErr("Enter a whole number from 1 to 1000.");
+      return;
+    }
+    setBusy(true);
+    const { error } = await supabase.rpc("moderate_report", {
+      p_report: report.id,
+      p_takedown: takedown,
+      p_sanction: sanction,
+      p_amount: sanction === "none" ? null : n,
+      p_unit: sanction === "none" ? null : unit,
+    });
+    setBusy(false);
+    if (error) {
+      setErr(error.message);
+      return;
+    }
+    onApplied();
+  };
+
+  return (
+    <div className="rounded-2xl border border-black/5 bg-white/70 p-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.04)] dark:border-white/10 dark:bg-white/5">
+      <div className="flex items-center justify-between gap-2 text-[12px] text-black/50 dark:text-white/50">
+        <span className="truncate">
+          Reported by <span className="font-semibold text-[#1D1D1F] dark:text-white">{who(report.reporter)}</span>
+        </span>
+        <span className="shrink-0">
+          {dayLabel(report.created_at)} {timeShort(report.created_at)}
+        </span>
+      </div>
+      <div className="mt-2 rounded-xl bg-black/[0.04] px-3 py-2 text-[14px] text-[#1D1D1F] whitespace-pre-wrap break-words dark:bg-white/[0.06] dark:text-white">
+        {report.content}
+      </div>
+      <div className="mt-1.5 text-[12px] text-black/50 dark:text-white/50">
+        From {who(report.reported)}
+      </div>
+
+      {open ? (
+        <div className="mt-3 flex flex-col gap-2.5">
+          <label className="flex items-center gap-2 text-[13px] text-[#1D1D1F] dark:text-white">
+            <input type="checkbox" checked={takedown} onChange={(e) => setTakedown(e.target.checked)} />
+            Take down the message
+          </label>
+          <div className="flex items-center gap-2">
+            <select
+              value={sanction}
+              onChange={(e) => setSanction(e.target.value as Sanction)}
+              className="h-9 rounded-full bg-black/5 px-3 text-[13px] outline-none dark:bg-white/10 dark:text-white"
+            >
+              <option value="none">No timeout or ban</option>
+              <option value="timeout">Timeout</option>
+              <option value="ban">Ban</option>
+            </select>
+            {sanction !== "none" && (
+              <>
+                <input
+                  type="number"
+                  min={1}
+                  max={1000}
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  className="h-9 w-20 rounded-full bg-black/5 px-3 text-[13px] outline-none dark:bg-white/10 dark:text-white"
+                />
+                <select
+                  value={unit}
+                  onChange={(e) => setUnit(e.target.value as Unit)}
+                  className="h-9 rounded-full bg-black/5 px-3 text-[13px] outline-none dark:bg-white/10 dark:text-white"
+                >
+                  <option value="minutes">minutes</option>
+                  <option value="hours">hours</option>
+                  <option value="days">days</option>
+                  <option value="months">months</option>
+                  <option value="years">years</option>
+                </select>
+              </>
+            )}
+          </div>
+          {err && <div className="text-[12px] text-red-600 dark:text-red-400">{err}</div>}
+          <button
+            type="button"
+            onClick={() => void apply()}
+            disabled={busy}
+            className="h-9 rounded-full bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-[13px] font-semibold text-white shadow-[0_2px_10px_rgba(0,122,255,0.30)] disabled:opacity-50"
+          >
+            {busy ? "Applying..." : "Apply action"}
+          </button>
+        </div>
+      ) : (
+        <div className="mt-2 text-[12px] font-medium text-black/50 dark:text-white/50">
+          Resolved{report.resolution ? `: ${report.resolution}` : ""}
+        </div>
+      )}
+    </div>
+  );
+}

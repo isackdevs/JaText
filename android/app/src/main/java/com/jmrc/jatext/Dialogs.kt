@@ -40,6 +40,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Camera
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.ExitToApp
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -150,7 +153,7 @@ fun GlassDialog(
 }
 
 @Composable
-private fun ModalTitle(title: String, onClose: () -> Unit) {
+internal fun ModalTitle(title: String, onClose: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -542,6 +545,14 @@ fun SettingsDialog(
     LaunchedEffect(me.id) {
         starredCount = runCatching { Repo.starredMessages().size }.getOrDefault(0)
     }
+    // Inbox is for everyone. Reports and announcements show only for the moderator.
+    var isMod by remember { mutableStateOf(false) }
+    var openInbox by remember { mutableStateOf(false) }
+    var openReports by remember { mutableStateOf(false) }
+    var openAnnounce by remember { mutableStateOf(false) }
+    LaunchedEffect(me.id) {
+        isMod = runCatching { Repo.isModerator() }.getOrDefault(false)
+    }
     var name by remember { mutableStateOf(me.full_name.orEmpty()) }
     var bio by remember { mutableStateOf(me.bio.orEmpty()) }
     var pronouns by remember { mutableStateOf(me.pronouns.orEmpty()) }
@@ -773,6 +784,15 @@ fun SettingsDialog(
                 }
 
                 Spacer(Modifier.height(18.dp))
+                SettingsActionRow(Icons.Filled.Notifications, "Inbox", dark) { openInbox = true }
+                if (isMod) {
+                    Spacer(Modifier.height(8.dp))
+                    SettingsActionRow(Icons.Filled.Flag, "Reports", dark) { openReports = true }
+                    Spacer(Modifier.height(8.dp))
+                    SettingsActionRow(Icons.Filled.Info, "Send announcement", dark) { openAnnounce = true }
+                }
+
+                Spacer(Modifier.height(18.dp))
                 OutlinedButton(
                     onClick = {
                         close()
@@ -796,6 +816,16 @@ fun SettingsDialog(
                 }
             }
         }
+    }
+
+    if (openInbox) {
+        InboxDialog(me = me, dark = dark, onClose = { openInbox = false })
+    }
+    if (openReports && isMod) {
+        ReportsDialog(dark = dark, onClose = { openReports = false })
+    }
+    if (openAnnounce && isMod) {
+        AnnouncementDialog(dark = dark, onClose = { openAnnounce = false })
     }
 
     if (showStarred) {

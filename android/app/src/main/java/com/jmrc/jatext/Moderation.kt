@@ -1,0 +1,471 @@
+package com.jmrc.jatext
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+
+// Inbox, reports, and announcements. Every moderator action is checked again in the database.
+
+private val RedText = Color(0xFFEF4444)
+
+/** A row in Settings that opens a sub-dialog. */
+@Composable
+fun SettingsActionRow(icon: ImageVector, label: String, dark: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(44.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = Blue, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            label,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            Icons.Filled.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+private data class InboxItem(
+    val key: String,
+    val isNotice: Boolean,
+    val id: String,
+    val title: String,
+    val body: String,
+    val createdAt: String,
+)
+
+/** Settings > Inbox. Notices are deleted. Announcements are hidden for me only. */
+@Composable
+fun InboxDialog(me: ProfileRow, dark: Boolean, onClose: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var items by remember { mutableStateOf<List<InboxItem>?>(null) }
+
+    LaunchedEffect(me.id) {
+        val notes = runCatching { Repo.notifications() }.getOrDefault(emptyList())
+        val anns = runCatching { Repo.announcements() }.getOrDefault(emptyList())
+        val hidden = runCatching { Repo.dismissedAnnouncementIds() }.getOrDefault(emptyList()).toSet()
+        items = (
+            notes.map { InboxItem("n-${it.id}", true, it.id, it.title, it.body, it.created_at) } +
+                anns.filter { it.id !in hidden }
+                    .map { InboxItem("a-${it.id}", false, it.id, it.title, it.body, it.created_at) }
+            ).sortedByDescending { parseMs(it.createdAt) }
+    }
+
+    val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+    val cardFill = if (dark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.7f)
+
+    GlassDialog(dark = dark, width = 400, onClose = onClose) { close ->
+        Column(Modifier.fillMaxWidth()) {
+            ModalTitle("Inbox", close)
+            val list = items
+            Column(
+                Modifier
+                    .heightIn(max = 600.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 20.dp),
+            ) {
+                if (list == null) {
+                    Text("Loading...", fontSize = 13.sp, color = muted, modifier = Modifier.padding(vertical = 16.dp))
+                } else if (list.isEmpty()) {
+                    Text("Nothing here yet.", fontSize = 13.sp, color = muted, modifier = Modifier.padding(vertical = 16.dp))
+                } else {
+                    list.forEach { item ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(cardFill)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                if (!item.isNotice) {
+                                    Text("ANNOUNCEMENT", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Blue)
+                                }
+                                Text(
+                                    item.title,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                if (item.body.isNotBlank()) {
+                                    Text(
+                                        item.body,
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                }
+                                Text(
+                                    dividerText(parseMs(item.createdAt)),
+                                    fontSize = 11.sp,
+                                    color = muted,
+                                    modifier = Modifier.padding(top = 6.dp),
+                                )
+                            }
+                            Box(
+                                Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f))
+                                    .clickable {
+                                        items = items?.filter { it.key != item.key }
+                                        scope.launch {
+                                            runCatching {
+                                                if (item.isNotice) Repo.deleteNotification(item.id)
+                                                else Repo.dismissAnnouncement(me.id, item.id)
+                                            }
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = muted, modifier = Modifier.size(15.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Moderator only: open reports with the reporter, the message, and the time. */
+@Composable
+fun ReportsDialog(dark: Boolean, onClose: () -> Unit) {
+    var reports by remember { mutableStateOf<List<ReportRow>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var reload by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(reload) {
+        runCatching { Repo.reports() }
+            .onSuccess {
+                reports = it
+                error = null
+            }
+            .onFailure {
+                error = it.message ?: "Could not load reports"
+                reports = emptyList()
+            }
+    }
+
+    val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+
+    GlassDialog(dark = dark, width = 420, onClose = onClose) { close ->
+        Column(Modifier.fillMaxWidth()) {
+            ModalTitle("Reports", close)
+            val list = reports
+            Column(
+                Modifier
+                    .heightIn(max = 620.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 20.dp),
+            ) {
+                error?.let {
+                    Text(it, fontSize = 12.sp, color = RedText, modifier = Modifier.padding(bottom = 8.dp))
+                }
+                if (list == null) {
+                    Text("Loading...", fontSize = 13.sp, color = muted, modifier = Modifier.padding(vertical = 16.dp))
+                } else if (list.isEmpty() && error == null) {
+                    Text("No reports.", fontSize = 13.sp, color = muted, modifier = Modifier.padding(vertical = 16.dp))
+                } else {
+                    list.forEach { r ->
+                        ReportCard(r, dark) { reload = reload + 1 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReportCard(r: ReportRow, dark: Boolean, onApplied: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var takedown by remember { mutableStateOf(true) }
+    var sanction by remember { mutableStateOf("none") }
+    var amount by remember { mutableStateOf("1") }
+    var unit by remember { mutableStateOf("days") }
+    var busy by remember { mutableStateOf(false) }
+    var err by remember { mutableStateOf<String?>(null) }
+
+    val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+    val fill = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f)
+    val cardFill = if (dark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.7f)
+    val open = r.status == "open"
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(bottom = 10.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(cardFill)
+            .padding(14.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Reported by " + who(r.reporter),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(dividerText(parseMs(r.created_at)), fontSize = 11.sp, color = muted)
+        }
+        Text(
+            r.content,
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier
+                .padding(top = 8.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(fill)
+                .padding(10.dp),
+        )
+        Text("From " + who(r.reported), fontSize = 12.sp, color = muted, modifier = Modifier.padding(top = 6.dp))
+
+        if (open) {
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = takedown, onCheckedChange = { takedown = it })
+                Text("Take down the message", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+            }
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ChoiceChip("No timeout or ban", sanction == "none", dark) { sanction = "none" }
+                ChoiceChip("Timeout", sanction == "timeout", dark) { sanction = "timeout" }
+                ChoiceChip("Ban", sanction == "ban", dark) { sanction = "ban" }
+            }
+            if (sanction != "none") {
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = amount,
+                        onValueChange = { amount = it.filter { c -> c.isDigit() }.take(4) },
+                        label = { Text("Length") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.width(110.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Row(
+                        Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        listOf("minutes", "hours", "days", "months", "years").forEach { u ->
+                            ChoiceChip(u, unit == u, dark) { unit = u }
+                        }
+                    }
+                }
+            }
+            err?.let {
+                Text(it, fontSize = 12.sp, color = RedText, modifier = Modifier.padding(top = 6.dp))
+            }
+            Button(
+                onClick = {
+                    val n = amount.toIntOrNull()
+                    if (sanction != "none" && (n == null || n < 1 || n > 1000)) {
+                        err = "Enter a whole number from 1 to 1000."
+                        return@Button
+                    }
+                    scope.launch {
+                        busy = true
+                        err = null
+                        val res = runCatching {
+                            Repo.moderateReport(
+                                reportId = r.id,
+                                takedown = takedown,
+                                sanction = sanction,
+                                amount = if (sanction == "none") null else n,
+                                unit = if (sanction == "none") null else unit,
+                            )
+                        }
+                        busy = false
+                        res.onSuccess { onApplied() }
+                            .onFailure { err = it.message ?: "Could not apply that action" }
+                    }
+                },
+                enabled = !busy,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = Blue),
+                modifier = Modifier.fillMaxWidth().height(44.dp).padding(top = 10.dp),
+            ) {
+                Text(if (busy) "Applying..." else "Apply action", fontWeight = FontWeight.Medium)
+            }
+        } else {
+            Text(
+                "Resolved" + (r.resolution?.let { ": $it" } ?: ""),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = muted,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChoiceChip(label: String, selected: Boolean, dark: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(50))
+            .background(
+                if (selected) BlueBrush
+                else if (dark) androidx.compose.ui.graphics.SolidColor(Color.White.copy(alpha = 0.10f))
+                else androidx.compose.ui.graphics.SolidColor(Color.Black.copy(alpha = 0.05f))
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+    ) {
+        Text(
+            label,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+        )
+    }
+}
+
+private fun who(p: PersonRef?): String {
+    if (p == null) return "Removed user"
+    p.full_name?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    p.username?.takeIf { it.isNotEmpty() }?.let { return "@$it" }
+    p.email?.substringBefore("@")?.takeIf { it.isNotEmpty() }?.let { return it }
+    return "Unnamed"
+}
+
+/** Moderator only: announcement with a title and description for every user's inbox. */
+@Composable
+fun AnnouncementDialog(dark: Boolean, onClose: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var title by remember { mutableStateOf("") }
+    var body by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var ok by remember { mutableStateOf(false) }
+
+    GlassDialog(dark = dark, width = 400, onClose = onClose) { close ->
+        Column(Modifier.fillMaxWidth()) {
+            ModalTitle("Send announcement", close)
+            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 20.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it.take(120) },
+                    label = { Text("Title") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = body,
+                    onValueChange = { body = it.take(2000) },
+                    label = { Text("Description") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                status?.let {
+                    Text(
+                        it,
+                        fontSize = 12.sp,
+                        color = if (ok) Blue else RedText,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+                Button(
+                    onClick = {
+                        val t = title.trim()
+                        if (t.isEmpty()) {
+                            ok = false
+                            status = "Add a title."
+                            return@Button
+                        }
+                        scope.launch {
+                            busy = true
+                            status = null
+                            val res = runCatching { Repo.sendAnnouncement(t, body.trim()) }
+                            busy = false
+                            res.onSuccess {
+                                title = ""
+                                body = ""
+                                ok = true
+                                status = "Announcement sent to everyone's inbox."
+                            }.onFailure {
+                                ok = false
+                                status = it.message ?: "Could not send"
+                            }
+                        }
+                    },
+                    enabled = !busy,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = Blue),
+                    modifier = Modifier.fillMaxWidth().height(44.dp).padding(top = 10.dp),
+                ) {
+                    Text(if (busy) "Sending..." else "Send to everyone", fontWeight = FontWeight.Medium)
+                }
+            }
+        }
+    }
+}

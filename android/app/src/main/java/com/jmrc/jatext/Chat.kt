@@ -3,6 +3,7 @@ package com.jmrc.jatext
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -120,6 +121,16 @@ import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.max
 
+/** Readable end time for a sanction, in Malaysia time. */
+fun untilText(iso: String?): String =
+    iso?.let {
+        runCatching {
+            java.time.OffsetDateTime.parse(it)
+                .atZoneSameInstant(java.time.ZoneId.of("Asia/Kuala_Lumpur"))
+                .format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, h:mm a", java.util.Locale.US))
+        }.getOrDefault(it)
+    } ?: ""
+
 /** One bubble. [key] is stable for the bubble's lifetime; [serverId] arrives after the insert confirms. */
 data class Bubble(
     val key: String,
@@ -221,6 +232,9 @@ fun ChatScreen(
     val starIds = remember(conv.id) { mutableStateListOf<String>() }
     var pinCursor by remember(conv.id) { mutableIntStateOf(0) }
     var flashId by remember(conv.id) { mutableStateOf<String?>(null) }
+    // My active timeout or ban. Enforced in the database too; this just explains the block.
+    var sanction by remember(conv.id) { mutableStateOf<SanctionRow?>(null) }
+    val sanctionActive = sanction?.let { parseMs(it.expires_at) > System.currentTimeMillis() } == true
     val undoProgress = remember(conv.id) { Animatable(1f) }
 
     val listState: LazyListState = rememberLazyListState()
@@ -278,6 +292,7 @@ fun ChatScreen(
         pinIds.addAll(runCatching { Repo.pinnedIds() }.getOrDefault(emptyList()))
         starIds.clear()
         starIds.addAll(runCatching { Repo.starredIds() }.getOrDefault(emptyList()))
+        sanction = runCatching { Repo.activeSanction() }.getOrNull()
         loaded = true
     }
 
@@ -351,7 +366,7 @@ fun ChatScreen(
 
     fun send(content: String, retryKey: String?, parentId: String?) {
         val clean = content.trim()
-        if (clean.isEmpty()) return
+        if (clean.isEmpty() || sanctionActive) return
         val key: String
         if (retryKey == null) {
             key = UUID.randomUUID().toString()
@@ -483,7 +498,17 @@ fun ChatScreen(
             }
         } else {
             common + listOf(
-                MenuItem("Report", Icons.Filled.Flag, true, false) {},
+                MenuItem("Report", Icons.Filled.Flag, false, false) {
+                    menu = null
+                    scope.launch {
+                        val ok = runCatching { Repo.reportMessage(id) }.isSuccess
+                        Toast.makeText(
+                            context,
+                            if (ok) "Report sent. Check your inbox in Settings." else "Could not send the report.",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                },
                 MenuItem("Unsend for me", Icons.Filled.Delete, false, true) {
                     menu = null
                     startUnsend(PendingUnsend(listOf(id), everyone = false))
@@ -796,8 +821,27 @@ fun ChatScreen(
                     }
                 }
 
+                if (sanctionActive) {
+                    val s = sanction
+                    val verb = if (s?.kind == "ban") "banned" else "timed out"
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .glass(RoundedCornerShape(26.dp), dark, alpha = 0.85f)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            "You're $verb from sending messages until ${untilText(s?.expires_at)}.",
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+
                 // Liquid glass input pill, sits at the bottom of the area that is already above the keyboard.
-                Row(
+                if (!sanctionActive) Row(
                     Modifier
                         .fillMaxWidth()
                         .glass(RoundedCornerShape(26.dp), dark, alpha = 0.8f)
