@@ -1,11 +1,19 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ChevronDown, Megaphone, Trash2 } from "lucide-react";
+import { ChevronDown, Trash2 } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import GlassModal from "@/components/GlassModal";
 import Expandable from "@/components/Expandable";
+import Avatar from "@/components/Avatar";
 import { dayLabel, timeShort } from "@/utils/format";
+import { markInboxRead, notifyInboxChanged } from "@/utils/inbox";
+
+interface Owner {
+  full_name: string | null;
+  username: string | null;
+  avatar_url: string | null;
+}
 
 interface InboxItem {
   key: string;
@@ -14,11 +22,20 @@ interface InboxItem {
   title: string;
   body: string;
   created_at: string;
+  owner: Owner | null;
+}
+
+function ownerName(o: Owner | null): string {
+  if (!o) return "JaText";
+  if (o.full_name && o.full_name.trim()) return o.full_name.trim();
+  if (o.username) return `@${o.username}`;
+  return "JaText";
 }
 
 /**
  * Settings > Inbox. Notices are personal and deleted outright. Announcements go to
- * everyone; deleting one only hides it for me (a dismissal row).
+ * everyone; deleting one only hides it for me (a dismissal row). Opening an item
+ * marks it read, and the Settings icon's red glow clears once nothing is unread.
  */
 export default function InboxModal({
   userId,
@@ -43,7 +60,9 @@ export default function InboxModal({
           .limit(200),
         supabase
           .from("announcements")
-          .select("id, title, body, created_at")
+          .select(
+            "id, title, body, created_at, owner:profiles!created_by(full_name, username, avatar_url)"
+          )
           .order("created_at", { ascending: false })
           .limit(100),
         supabase.from("announcement_dismissals").select("announcement_id"),
@@ -59,6 +78,7 @@ export default function InboxModal({
           title: n.title as string,
           body: (n.body as string) ?? "",
           created_at: n.created_at as string,
+          owner: null,
         })),
         ...(anns.data ?? [])
           .filter((a) => !hidden.has(a.id as string))
@@ -69,6 +89,7 @@ export default function InboxModal({
             title: a.title as string,
             body: (a.body as string) ?? "",
             created_at: a.created_at as string,
+            owner: (a.owner as unknown as Owner | null) ?? null,
           })),
       ].sort((a, b) => b.created_at.localeCompare(a.created_at));
       if (!cancelled) setItems(merged);
@@ -78,6 +99,12 @@ export default function InboxModal({
       cancelled = true;
     };
   }, [supabase]);
+
+  const toggle = (item: InboxItem) => {
+    const opening = openKey !== item.key;
+    setOpenKey(opening ? item.key : null);
+    if (opening) void markInboxRead(item.kind === "notice" ? "notice" : "announcement", item.id);
+  };
 
   const remove = async (item: InboxItem) => {
     setItems((prev) => (prev ? prev.filter((x) => x.key !== item.key) : prev));
@@ -90,6 +117,7 @@ export default function InboxModal({
         .insert({ user_id: userId, announcement_id: item.id });
       if (error) console.error("Hide announcement failed:", error.message);
     }
+    notifyInboxChanged();
   };
 
   return (
@@ -108,6 +136,7 @@ export default function InboxModal({
         <div className="flex flex-col gap-2">
           {items?.map((it) => {
             const expanded = openKey === it.key;
+            const isAnnouncement = it.kind === "announcement";
             return (
               <div
                 key={it.key}
@@ -115,15 +144,26 @@ export default function InboxModal({
               >
                 <button
                   type="button"
-                  onClick={() => setOpenKey((cur) => (cur === it.key ? null : it.key))}
+                  onClick={() => toggle(it)}
                   aria-expanded={expanded}
                   className="flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors duration-150 active:bg-black/5 dark:active:bg-white/10"
                 >
+                  {isAnnouncement && (
+                    <Avatar
+                      src={it.owner?.avatar_url}
+                      name={ownerName(it.owner)}
+                      size={34}
+                    />
+                  )}
                   <div className="min-w-0 flex-1">
-                    {it.kind === "announcement" && (
-                      <div className="mb-0.5 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-[#007AFF]">
-                        <Megaphone size={10} />
-                        Announcement
+                    {isAnnouncement && (
+                      <div className="mb-0.5 flex items-center gap-1.5">
+                        <span className="truncate text-[12px] font-semibold text-[#1D1D1F] dark:text-white">
+                          {ownerName(it.owner)}
+                        </span>
+                        <span className="shrink-0 rounded-full bg-[#007AFF]/15 px-1.5 py-px text-[9px] font-bold tracking-wider text-[#007AFF]">
+                          OWNER
+                        </span>
                       </div>
                     )}
                     <div className="truncate text-[14px] font-medium text-[#1D1D1F] dark:text-white">
@@ -142,18 +182,16 @@ export default function InboxModal({
                 </button>
                 <Expandable open={expanded}>
                   <div className="px-3.5 pb-3.5">
-                    {it.body && (
-                      <div className="whitespace-pre-wrap break-words text-[13px] text-black/65 dark:text-white/65">
-                        {it.body}
-                      </div>
-                    )}
+                    <div className="whitespace-pre-wrap break-words text-[13px] text-black/65 dark:text-white/65">
+                      {it.body || "No details."}
+                    </div>
                     <div className="mt-2.5 flex justify-end">
                       <button
                         type="button"
                         onClick={() => void remove(it)}
-                        className="flex items-center gap-1.5 rounded-full bg-black/5 px-3 py-1.5 text-[12px] font-medium text-black/60 transition-transform active:scale-95 dark:bg-white/10 dark:text-white/60"
+                        className="flex items-center gap-1.5 rounded-full bg-black/5 px-3 py-1.5 text-[12px] text-black/50 transition-colors hover:bg-black/10 dark:bg-white/10 dark:text-white/50 dark:hover:bg-white/15"
                       >
-                        <Trash2 size={13} />
+                        <Trash2 size={12} />
                         Delete
                       </button>
                     </div>

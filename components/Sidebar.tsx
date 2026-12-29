@@ -7,6 +7,7 @@ import { createClient } from "@/utils/supabase/client";
 import Avatar from "@/components/Avatar";
 import PeopleModal from "@/components/PeopleModal";
 import SettingsModal from "@/components/SettingsModal";
+import { useInboxUnread } from "@/utils/inbox";
 import { displayName, handle, sidebarStamp } from "@/utils/format";
 import type { Conversation, Profile, UserInfo } from "@/types";
 
@@ -34,6 +35,7 @@ export default function Sidebar({
   const [query, setQuery] = useState("");
   const [showPeople, setShowPeople] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const inboxUnread = useInboxUnread(user.id);
 
   const q = query.trim().toLowerCase();
   const filteredConversations = q
@@ -155,9 +157,16 @@ export default function Sidebar({
         <button
           onClick={() => setShowSettings(true)}
           title="Settings"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-black/50 transition-colors hover:bg-black/5 dark:text-white/50 dark:hover:bg-white/10"
+          className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-black/50 transition-colors hover:bg-black/5 dark:text-white/50 dark:hover:bg-white/10"
         >
           <Settings size={16} />
+          {/* Red glow while the inbox has unread items; animates in and out. */}
+          <span
+            aria-hidden
+            className={`pointer-events-none absolute right-0.5 top-0.5 h-2.5 w-2.5 rounded-full bg-red-500 shadow-[0_0_0_2px_rgba(255,255,255,0.9),0_0_8px_3px_rgba(239,68,68,0.65)] transition-[transform,opacity] duration-200 ease-out dark:shadow-[0_0_0_2px_#101216,0_0_8px_3px_rgba(239,68,68,0.65)] ${
+              inboxUnread > 0 ? "scale-100 opacity-100" : "scale-0 opacity-0"
+            }`}
+          />
         </button>
       </div>
 
