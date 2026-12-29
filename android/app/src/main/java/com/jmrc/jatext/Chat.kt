@@ -147,7 +147,7 @@ fun ChatScreen(
 
     // Live messages plus typing over broadcast (no database writes for typing).
     LaunchedEffect(conv.id) {
-        val ch = supabase.channel("room-${conv.id}")
+        val ch = supabase.channel("room:${conv.id}")
         val inserts = ch.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
             table = "messages"
         }
