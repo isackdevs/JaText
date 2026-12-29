@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,9 +63,9 @@ fun LoginScreen(dark: Boolean) {
                 Icon(Icons.Filled.Chat, contentDescription = null, tint = Color.White)
             }
             Spacer(Modifier.height(16.dp))
-            Text("JaText", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = Ink)
+            Text("JaText", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
             Spacer(Modifier.height(4.dp))
-            Text("Minimal real-time texting.", fontSize = 14.sp, color = Ink.copy(alpha = 0.5f))
+            Text("Minimal real-time texting.", fontSize = 14.sp, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f))
             Spacer(Modifier.height(32.dp))
             Button(
                 onClick = {
@@ -86,7 +87,7 @@ fun LoginScreen(dark: Boolean) {
             Text(
                 "Sign in with your Google account to continue.",
                 fontSize = 11.sp,
-                color = Ink.copy(alpha = 0.35f),
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.35f),
             )
         }
     }

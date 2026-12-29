@@ -221,7 +221,7 @@ fun ChatScreen(
     val glassFill = if (dark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.72f)
     val fieldFill = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f)
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().imePadding()) {
         LazyColumn(
             state = listState,
             reverseLayout = true,
@@ -357,11 +357,10 @@ fun ChatScreen(
             }
         }
 
-        // Liquid glass input pill, lifted above the keyboard by imePadding.
+        // Liquid glass input pill, sits at the bottom of the area that is already above the keyboard.
         Row(
             Modifier
                 .align(Alignment.BottomCenter)
-                .imePadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 12.dp)
                 .widthIn(max = 576.dp)
