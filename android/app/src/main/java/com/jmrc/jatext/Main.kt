@@ -1,6 +1,14 @@
 package com.jmrc.jatext
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,21 +67,23 @@ fun MainScreen(vm: AppViewModel, dark: Boolean) {
         val wide = maxWidth >= 720.dp
         val active = vm.convs.firstOrNull { it.id == vm.activeId }
 
+        // Keep the last chat so it can slide out after the list is back.
+        var lastChat by remember { mutableStateOf(active) }
+        LaunchedEffect(active?.id) { if (active != null) lastChat = active }
+
         // Phone: system back returns from a chat to the list.
         BackHandler(enabled = !wide && active != null) { vm.activeId = null }
 
-        Row(Modifier.fillMaxSize()) {
-            if (wide || active == null) {
+        if (wide) {
+            Row(Modifier.fillMaxSize()) {
                 Sidebar(
                     vm = vm,
                     me = me,
                     dark = dark,
-                    modifier = if (wide) Modifier.width(340.dp).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight(),
+                    modifier = Modifier.width(340.dp).fillMaxHeight(),
                     onPeople = { showPeople = true },
                     onSettings = { showSettings = true },
                 )
-            }
-            if (wide || active != null) {
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     if (active != null) {
                         ChatScreen(
@@ -81,12 +91,43 @@ fun MainScreen(vm: AppViewModel, dark: Boolean) {
                             me = me,
                             conv = active,
                             dark = dark,
-                            showBack = !wide,
+                            showBack = false,
                             onBack = { vm.activeId = null },
                             onPeople = { showPeople = true },
                         )
                     } else {
                         EmptyChat()
+                    }
+                }
+            }
+        } else {
+            Sidebar(
+                vm = vm,
+                me = me,
+                dark = dark,
+                modifier = Modifier.fillMaxSize(),
+                onPeople = { showPeople = true },
+                onSettings = { showSettings = true },
+            )
+            // Phone: the chat slides in from the right over the list and slides back out.
+            AnimatedVisibility(
+                visible = active != null,
+                modifier = Modifier.fillMaxSize(),
+                enter = slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(200)),
+                exit = slideOutHorizontally(tween(260, easing = FastOutLinearInEasing)) { it } + fadeOut(tween(260)),
+            ) {
+                val chat = active ?: lastChat
+                if (chat != null) {
+                    Box(Modifier.fillMaxSize().background(canvasBrush(dark))) {
+                        ChatScreen(
+                            vm = vm,
+                            me = me,
+                            conv = chat,
+                            dark = dark,
+                            showBack = true,
+                            onBack = { vm.activeId = null },
+                            onPeople = { showPeople = true },
+                        )
                     }
                 }
             }

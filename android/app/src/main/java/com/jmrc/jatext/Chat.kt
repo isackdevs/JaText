@@ -1,5 +1,9 @@
 package com.jmrc.jatext
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -9,6 +13,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,11 +24,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -38,13 +44,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Forward
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Reply
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -52,19 +70,32 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import androidx.lifecycle.viewModelScope
 import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.RealtimeChannel
 import io.github.jan.supabase.realtime.broadcast
@@ -73,7 +104,6 @@ import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.postgresChangeFlow
 import io.github.jan.supabase.realtime.decodeRecord
 import io.github.jan.supabase.realtime.realtime
-import androidx.compose.foundation.layout.width
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -86,6 +116,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.max
 
 /** One bubble. [key] is stable for the bubble's lifetime; [serverId] arrives after the insert confirms. */
 data class Bubble(
@@ -94,13 +125,40 @@ data class Bubble(
     val senderId: String,
     val content: String,
     val createdAt: String,
+    val replyTo: String? = null,
     val pending: Boolean = false,
     val failed: Boolean = false,
 )
 
+/** Database id when confirmed, otherwise the local key. */
+private fun idOf(b: Bubble): String = b.serverId ?: b.key
+
 private const val THIRTY_MIN_MS = 30L * 60 * 1000
 private const val TYPING_SEND_MS = 1800L
 private const val TYPING_SHOW_MS = 2600L
+private const val UNDO_MS = 5000
+
+/** An unsend waiting out its undo window. [token] makes each request unique. */
+private data class PendingUnsend(
+    val ids: List<String>,
+    val everyone: Boolean,
+    val token: Long = System.nanoTime(),
+)
+
+private sealed interface UnsendFlow {
+    data class Choose(val ids: List<String>) : UnsendFlow
+    data class Confirm(val ids: List<String>, val everyone: Boolean, val fromSelect: Boolean) : UnsendFlow
+}
+
+private data class MenuAnchor(val bubble: Bubble, val rect: Rect)
+
+private data class MenuItem(
+    val label: String,
+    val icon: ImageVector,
+    val soon: Boolean,
+    val danger: Boolean,
+    val run: () -> Unit,
+)
 
 private fun applyIncoming(list: MutableList<Bubble>, m: MessageRow) {
     if (list.any { it.serverId == m.id }) return
@@ -111,7 +169,16 @@ private fun applyIncoming(list: MutableList<Bubble>, m: MessageRow) {
     if (idx >= 0) {
         list[idx] = list[idx].copy(serverId = m.id, createdAt = m.created_at, pending = false)
     } else {
-        list.add(Bubble(key = m.id, serverId = m.id, senderId = m.sender_id, content = m.content, createdAt = m.created_at))
+        list.add(
+            Bubble(
+                key = m.id,
+                serverId = m.id,
+                senderId = m.sender_id,
+                content = m.content,
+                createdAt = m.created_at,
+                replyTo = m.reply_to,
+            )
+        )
     }
 }
 
@@ -126,22 +193,77 @@ fun ChatScreen(
     onPeople: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val bubbles = remember(conv.id) { mutableStateListOf<Bubble>() }
+    val hiddenIds = remember(conv.id) { mutableStateListOf<String>() }
     var loaded by remember(conv.id) { mutableStateOf(false) }
     var text by remember(conv.id) { mutableStateOf("") }
     var otherTyping by remember(conv.id) { mutableStateOf(false) }
     var channelRef by remember(conv.id) { mutableStateOf<RealtimeChannel?>(null) }
     var lastTypingSent by remember(conv.id) { mutableLongStateOf(0L) }
     var showProfile by remember { mutableStateOf(false) }
+
+    // Message actions.
+    var replyTo by remember(conv.id) { mutableStateOf<Bubble?>(null) }
+    var menu by remember(conv.id) { mutableStateOf<MenuAnchor?>(null) }
+    var selectMode by remember(conv.id) { mutableStateOf(false) }
+    val selected = remember(conv.id) { mutableStateListOf<String>() }
+    var unsend by remember(conv.id) { mutableStateOf<UnsendFlow?>(null) }
+    var pending by remember(conv.id) { mutableStateOf<PendingUnsend?>(null) }
+    var forwardText by remember(conv.id) { mutableStateOf<String?>(null) }
+    val undoProgress = remember(conv.id) { Animatable(1f) }
+
     val listState: LazyListState = rememberLazyListState()
     val other = conv.other
     val otherName = displayName(other)
 
-    // History once per conversation.
+    // Apply an unsend for good. Delete for everyone, or hide for me only.
+    fun commitUnsend(p: PendingUnsend) {
+        vm.viewModelScope.launch {
+            if (p.everyone) {
+                bubbles.removeAll { idOf(it) in p.ids }
+                runCatching { Repo.deleteMessages(p.ids) }
+            } else {
+                p.ids.forEach { if (it !in hiddenIds) hiddenIds.add(it) }
+                runCatching { Repo.hideMessages(me.id, p.ids) }
+            }
+        }
+    }
+
+    // A new unsend finishes the previous one right away.
+    fun startUnsend(p: PendingUnsend) {
+        pending?.let { commitUnsend(it) }
+        pending = p
+    }
+
+    // Leaving the chat finishes any unsend still waiting on its timer.
+    val latestPending by rememberUpdatedState(pending)
+    DisposableEffect(conv.id) {
+        onDispose { latestPending?.let { commitUnsend(it) } }
+    }
+
+    // Undo countdown: when it finishes, the unsend is committed.
+    val currentPending = pending
+    LaunchedEffect(currentPending) {
+        val p = currentPending ?: return@LaunchedEffect
+        undoProgress.snapTo(1f)
+        undoProgress.animateTo(0f, tween(UNDO_MS, easing = LinearEasing))
+        pending = null
+        commitUnsend(p)
+    }
+
+    // History once per conversation (hidden messages stay out).
     LaunchedEffect(conv.id) {
+        val hidden = runCatching { Repo.hiddenIds() }.getOrDefault(emptyList())
+        hiddenIds.clear()
+        hiddenIds.addAll(hidden)
         val rows = runCatching { Repo.messages(conv.id) }.getOrDefault(emptyList())
         bubbles.clear()
-        bubbles.addAll(rows.map { Bubble(it.id, it.id, it.sender_id, it.content, it.created_at) })
+        bubbles.addAll(
+            rows.filter { it.id !in hiddenIds }.map {
+                Bubble(it.id, it.id, it.sender_id, it.content, it.created_at, replyTo = it.reply_to)
+            }
+        )
         loaded = true
     }
 
@@ -153,14 +275,19 @@ fun ChatScreen(
             if (!loaded) continue
             val since = bubbles.lastOrNull { it.serverId != null }?.createdAt
             val rows = runCatching { Repo.messagesSince(conv.id, since) }.getOrNull() ?: continue
-            for (row in rows) applyIncoming(bubbles, row)
+            for (row in rows) {
+                if (row.id !in hiddenIds) applyIncoming(bubbles, row)
+            }
         }
     }
 
-    // Live messages plus typing over broadcast (no database writes for typing).
+    // Live messages, unsends from either side, and typing over broadcast (no database writes for typing).
     LaunchedEffect(conv.id) {
         val ch = supabase.channel("room:${conv.id}")
         val inserts = ch.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
+            table = "messages"
+        }
+        val deletes = ch.postgresChangeFlow<PostgresAction.Delete>(schema = "public") {
             table = "messages"
         }
         val typing = ch.broadcastFlow<JsonObject>(event = "typing")
@@ -170,7 +297,13 @@ fun ChatScreen(
             inserts.collect { action ->
                 val m = action.decodeRecord<MessageRow>()
                 // RLS limits the feed to my chats; keep only this conversation's rows.
-                if (m.conversation_id == conv.id) applyIncoming(bubbles, m)
+                if (m.conversation_id == conv.id && m.id !in hiddenIds) applyIncoming(bubbles, m)
+            }
+        }
+        launch {
+            deletes.collect { action ->
+                val id = action.oldRecord["id"]?.jsonPrimitive?.content ?: return@collect
+                bubbles.removeAll { it.serverId == id }
             }
         }
         launch {
@@ -202,14 +335,25 @@ fun ChatScreen(
         if (bubbles.isNotEmpty() || otherTyping) listState.animateScrollToItem(0)
     }
 
-    fun send(content: String, retryKey: String?) {
+    fun send(content: String, retryKey: String?, parentId: String?) {
         val clean = content.trim()
         if (clean.isEmpty()) return
         val key: String
         if (retryKey == null) {
             key = UUID.randomUUID().toString()
             text = ""
-            bubbles.add(Bubble(key, null, me.id, clean, java.time.OffsetDateTime.now().toString(), pending = true))
+            replyTo = null
+            bubbles.add(
+                Bubble(
+                    key,
+                    null,
+                    me.id,
+                    clean,
+                    java.time.OffsetDateTime.now().toString(),
+                    replyTo = parentId,
+                    pending = true,
+                )
+            )
         } else {
             key = retryKey
             val i = bubbles.indexOfFirst { it.key == key }
@@ -217,7 +361,7 @@ fun ChatScreen(
         }
         scope.launch {
             try {
-                val row = Repo.sendMessage(conv.id, me.id, clean)
+                val row = Repo.sendMessage(conv.id, me.id, clean, parentId)
                 val i = bubbles.indexOfFirst { it.key == key }
                 if (i >= 0 && bubbles[i].serverId == null) {
                     bubbles[i] = bubbles[i].copy(serverId = row.id, createdAt = row.created_at, pending = false)
@@ -230,17 +374,58 @@ fun ChatScreen(
         vm.reload()
     }
 
-    val rev = bubbles.reversed()
+    val rev = bubbles.filter { idOf(it) !in hiddenIds && (pending?.ids?.contains(idOf(it)) != true) }.reversed()
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-    val glassFill = if (dark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.72f)
     val fieldFill = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f)
+    val bottomPad = 96.dp + (if (replyTo != null) 60.dp else 0.dp) + (if (pending != null) 56.dp else 0.dp)
+
+    fun menuItemsFor(b: Bubble): List<MenuItem> {
+        val id = idOf(b)
+        val mine = b.senderId == me.id
+        val common = listOf(
+            MenuItem("Reply", Icons.Filled.Reply, false, false) {
+                menu = null
+                replyTo = b
+            },
+            MenuItem("Copy", Icons.Filled.ContentCopy, false, false) {
+                menu = null
+                copyToClipboard(context, b.content)
+            },
+            MenuItem("Forward", Icons.Filled.Forward, false, false) {
+                menu = null
+                forwardText = b.content
+            },
+            MenuItem("Pin", Icons.Filled.PushPin, true, false) {},
+            MenuItem("Star", Icons.Filled.Star, true, false) {},
+            MenuItem("Select", Icons.Filled.CheckCircle, false, false) {
+                menu = null
+                selectMode = true
+                selected.clear()
+                selected.add(id)
+            },
+        )
+        return if (mine) {
+            common + MenuItem("Unsend...", Icons.Filled.Delete, false, true) {
+                menu = null
+                unsend = UnsendFlow.Choose(listOf(id))
+            }
+        } else {
+            common + listOf(
+                MenuItem("Report", Icons.Filled.Flag, true, false) {},
+                MenuItem("Unsend for me", Icons.Filled.Delete, false, true) {
+                    menu = null
+                    startUnsend(PendingUnsend(listOf(id), everyone = false))
+                },
+            )
+        }
+    }
 
     Box(Modifier.fillMaxSize().imePadding()) {
         LazyColumn(
             state = listState,
             reverseLayout = true,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 132.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 132.dp, bottom = bottomPad),
         ) {
             if (otherTyping) {
                 item(key = "typing") {
@@ -254,11 +439,15 @@ fun ChatScreen(
                 val prev = rev.getOrNull(i + 1)
                 val next = rev.getOrNull(i - 1)
                 val mine = b.senderId == me.id
+                val id = idOf(b)
+                val isSelected = selectMode && id in selected
                 val cur = parseMs(b.createdAt)
                 val prevGap = prev == null || gapBreak(parseMs(prev.createdAt), cur)
                 val nextGap = next == null || gapBreak(cur, parseMs(next.createdAt))
                 val startGroup = prev == null || prev.senderId != b.senderId || prevGap
                 val endGroup = next == null || next.senderId != b.senderId || nextGap
+                val quoted = b.replyTo?.let { rid -> rev.firstOrNull { idOf(it) == rid } }
+                var rect by remember(b.key) { mutableStateOf(Rect.Zero) }
 
                 Column(Modifier.fillMaxWidth().padding(top = if (startGroup) 6.dp else 2.dp)) {
                     if (prev == null || prevGap) {
@@ -273,9 +462,50 @@ fun ChatScreen(
                     }
                     Row(
                         Modifier.fillMaxWidth(),
-                        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+                        if (selectMode) {
+                            Box(
+                                Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isSelected) Blue else Color.Transparent)
+                                    .border(1.5.dp, if (isSelected) Blue else muted, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (isSelected) {
+                                    Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                }
+                            }
+                        }
+                        Column(
+                            Modifier.weight(1f),
+                            horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+                        ) {
+                            // Quoted parent for a reply. A missing or unsent parent reads as unavailable.
+                            if (b.replyTo != null) {
+                                Column(
+                                    Modifier
+                                        .widthIn(max = 260.dp)
+                                        .padding(bottom = 3.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f))
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    if (quoted == null) {
+                                        Text("Original message unavailable", fontSize = 12.sp, color = muted)
+                                    } else {
+                                        Text(
+                                            if (quoted.senderId == me.id) "You" else otherName,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Blue,
+                                        )
+                                        Text(quoted.content, fontSize = 12.sp, maxLines = 2, color = muted)
+                                    }
+                                }
+                            }
                             val r = 18.dp
                             val tail = 4.dp
                             val shape = if (mine) {
@@ -292,7 +522,24 @@ fun ChatScreen(
                                         .background(if (dark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.85f))
                                         .border(1.dp, if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f), shape)
                                 )
-                                .then(if (mine && b.failed) Modifier.clickable { send(b.content, b.key) } else Modifier)
+                                .then(if (isSelected) Modifier.border(2.dp, Blue, shape) else Modifier)
+                                .onGloballyPositioned { rect = it.boundsInWindow() }
+                                .combinedClickable(
+                                    onClick = {
+                                        when {
+                                            selectMode -> if (b.serverId != null) {
+                                                if (isSelected) selected.remove(id) else selected.add(id)
+                                            }
+                                            mine && b.failed -> send(b.content, b.key, b.replyTo)
+                                            else -> {}
+                                        }
+                                    },
+                                    onLongClick = {
+                                        if (!selectMode && b.serverId != null) {
+                                            menu = MenuAnchor(b, rect)
+                                        }
+                                    },
+                                )
                                 .padding(horizontal = 14.dp, vertical = 8.dp)
                             Box(bubbleModifier) {
                                 Text(
@@ -315,7 +562,7 @@ fun ChatScreen(
                 }
             }
 
-            if (loaded && bubbles.isEmpty()) {
+            if (loaded && rev.isEmpty()) {
                 item(key = "empty") {
                     Column(
                         Modifier.fillMaxWidth().padding(top = 80.dp),
@@ -371,76 +618,263 @@ fun ChatScreen(
             }
         }
 
-        // Liquid glass input pill, sits at the bottom of the area that is already above the keyboard.
-        Row(
+        // Bottom stack: undo bar, reply bar, then the input pill (or the select bar).
+        Column(
             Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 12.dp)
                 .widthIn(max = 576.dp)
-                .fillMaxWidth()
-                .glass(RoundedCornerShape(26.dp), dark, alpha = 0.8f)
-                .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.Bottom,
+                .fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Box(
-                Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(fieldFill)
-                    .clickable(onClick = onPeople),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = "Add friends", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(20.dp))
-            }
-            Spacer(Modifier.width(8.dp))
-            Box(Modifier.weight(1f).padding(vertical = 8.dp, horizontal = 4.dp)) {
-                if (text.isEmpty()) {
-                    Text("Message", fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f))
-                }
-                BasicTextField(
-                    value = text,
-                    onValueChange = { v ->
-                        text = v
-                        val now = System.currentTimeMillis()
-                        if (now - lastTypingSent > TYPING_SEND_MS) {
-                            lastTypingSent = now
-                            val c = channelRef
-                            if (c != null) {
-                                scope.launch {
-                                    runCatching {
-                                        c.broadcast(
-                                            event = "typing",
-                                            message = buildJsonObject { put("user_id", me.id) },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp),
-                    cursorBrush = SolidColor(Blue),
-                    maxLines = 5,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { send(text, null) }),
-                    modifier = Modifier.fillMaxWidth(),
+            val p = pending
+            if (p != null) {
+                UndoBar(
+                    label = if (p.everyone) "Unsent for everyone" else "Unsent for you",
+                    progress = undoProgress.value,
+                    dark = dark,
+                    onUndo = { pending = null },
                 )
             }
-            Spacer(Modifier.width(8.dp))
-            if (text.isNotBlank()) {
-                Box(
-                    Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(BlueBrush)
-                        .clickable { send(text, null) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Filled.ArrowUpward, contentDescription = "Send", tint = Color.White, modifier = Modifier.size(18.dp))
-                }
+
+            if (selectMode) {
+                SelectBar(
+                    count = selected.size,
+                    dark = dark,
+                    onCancel = {
+                        selectMode = false
+                        selected.clear()
+                    },
+                    onUnsend = {
+                        val chosen = bubbles.filter { idOf(it) in selected }
+                        val allMine = chosen.isNotEmpty() && chosen.all { it.senderId == me.id }
+                        unsend = UnsendFlow.Confirm(selected.toList(), everyone = allMine, fromSelect = true)
+                    },
+                )
             } else {
-                Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.GraphicEq, contentDescription = "Voice messages coming soon", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(19.dp))
+                val rt = replyTo
+                if (rt != null) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .glass(RoundedCornerShape(20.dp), dark, alpha = 0.85f)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                            Text(
+                                "Replying to " + if (rt.senderId == me.id) "yourself" else otherName,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Blue,
+                            )
+                            Text(rt.content, fontSize = 13.sp, maxLines = 1, color = muted)
+                        }
+                        Box(
+                            Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(fieldFill)
+                                .clickable { replyTo = null },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Cancel reply", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+
+                // Liquid glass input pill, sits at the bottom of the area that is already above the keyboard.
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .glass(RoundedCornerShape(26.dp), dark, alpha = 0.8f)
+                        .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Box(
+                        Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(fieldFill)
+                            .clickable(onClick = onPeople),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Add friends", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(20.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.weight(1f).padding(vertical = 8.dp, horizontal = 4.dp)) {
+                        if (text.isEmpty()) {
+                            Text("Message", fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f))
+                        }
+                        BasicTextField(
+                            value = text,
+                            onValueChange = { v ->
+                                text = v
+                                val now = System.currentTimeMillis()
+                                if (now - lastTypingSent > TYPING_SEND_MS) {
+                                    lastTypingSent = now
+                                    val c = channelRef
+                                    if (c != null) {
+                                        scope.launch {
+                                            runCatching {
+                                                c.broadcast(
+                                                    event = "typing",
+                                                    message = buildJsonObject { put("user_id", me.id) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontSize = 16.sp),
+                            cursorBrush = SolidColor(Blue),
+                            maxLines = 5,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { send(text, null, replyTo?.serverId) }),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    if (text.isNotBlank()) {
+                        Box(
+                            Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(BlueBrush)
+                                .clickable { send(text, null, replyTo?.serverId) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.ArrowUpward, contentDescription = "Send", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                    } else {
+                        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.GraphicEq, contentDescription = "Voice messages coming soon", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(19.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        // Long-press menu, anchored to the message.
+        menu?.let { anchor ->
+            Popup(
+                popupPositionProvider = remember(anchor) {
+                    AnchorPosition(anchor.rect, alignEnd = anchor.bubble.senderId == me.id)
+                },
+                onDismissRequest = { menu = null },
+                properties = PopupProperties(focusable = true),
+            ) {
+                Column(
+                    Modifier
+                        .width(230.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(if (dark) DarkSurface.copy(alpha = 0.97f) else Color.White.copy(alpha = 0.96f))
+                        .border(1.dp, if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f), RoundedCornerShape(20.dp))
+                        .padding(vertical = 6.dp)
+                ) {
+                    menuItemsFor(anchor.bubble).forEach { item ->
+                        val tint = when {
+                            item.soon -> muted
+                            item.danger -> Color(0xFFEF4444)
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .clickable(enabled = !item.soon) { item.run() }
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(item.label, fontSize = 15.sp, color = tint, modifier = Modifier.weight(1f))
+                            if (item.soon) {
+                                Text("Soon", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = muted)
+                            } else {
+                                Icon(item.icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Unsend: choose scope, then the final yes / no.
+        when (val u = unsend) {
+            is UnsendFlow.Choose -> GlassDialog(dark = dark, width = 320, onClose = { unsend = null }) { close ->
+                Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Do you want to...", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(14.dp))
+                    SheetButton("Unsend for everyone", danger = true, dark = dark) {
+                        unsend = UnsendFlow.Confirm(u.ids, everyone = true, fromSelect = false)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    SheetButton("Unsend for me", danger = false, dark = dark) {
+                        unsend = UnsendFlow.Confirm(u.ids, everyone = false, fromSelect = false)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Cancel",
+                        fontSize = 15.sp,
+                        color = Blue,
+                        modifier = Modifier.clickable { close() }.padding(8.dp),
+                    )
+                }
+            }
+            is UnsendFlow.Confirm -> GlassDialog(dark = dark, width = 320, onClose = { unsend = null }) { close ->
+                Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val title = when {
+                        u.fromSelect && u.everyone -> "Unsend for everyone?"
+                        u.fromSelect -> "Unsend for me?"
+                        u.everyone -> "Are you sure to unsend for everyone?"
+                        else -> "Are you sure to unsend for me?"
+                    }
+                    Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(14.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SheetButton("Yes", danger = true, dark = dark, modifier = Modifier.weight(1f)) {
+                            if (u.fromSelect) {
+                                selectMode = false
+                                selected.clear()
+                            }
+                            startUnsend(PendingUnsend(u.ids, u.everyone))
+                            close()
+                        }
+                        SheetButton("No", danger = false, dark = dark, modifier = Modifier.weight(1f)) {
+                            close()
+                        }
+                    }
+                }
+            }
+            null -> {}
+        }
+
+        // Forward: pick a conversation.
+        forwardText?.let { content ->
+            GlassDialog(dark = dark, width = 320, onClose = { forwardText = null }) { close ->
+                Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Forward to...", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(12.dp))
+                    val targets = vm.convs.filter { it.id != conv.id }
+                    if (targets.isEmpty()) {
+                        Text("No other chats yet.", fontSize = 13.sp, color = muted)
+                    }
+                    targets.forEach { c ->
+                        SheetButton(displayName(c.other), danger = false, dark = dark) {
+                            vm.viewModelScope.launch {
+                                runCatching { Repo.sendMessage(c.id, me.id, content) }
+                            }
+                            close()
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    Text(
+                        "Cancel",
+                        fontSize = 15.sp,
+                        color = Blue,
+                        modifier = Modifier.clickable { close() }.padding(8.dp),
+                    )
                 }
             }
         }
@@ -448,6 +882,129 @@ fun ChatScreen(
 
     if (showProfile) {
         ProfileDialog(profile = other, canMessage = false, dark = dark, onMessage = {}, onClose = { showProfile = false })
+    }
+}
+
+/** Positions the menu just below the message, or above it when there is no room. */
+private class AnchorPosition(
+    private val rect: Rect,
+    private val alignEnd: Boolean,
+) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val gap = 8
+        val x = if (alignEnd) rect.right.toInt() - popupContentSize.width else rect.left.toInt()
+        val below = rect.bottom.toInt() + gap
+        val y = if (below + popupContentSize.height <= windowSize.height) below
+        else rect.top.toInt() - popupContentSize.height - gap
+        return IntOffset(
+            x.coerceIn(0, max(0, windowSize.width - popupContentSize.width)),
+            y.coerceIn(0, max(0, windowSize.height - popupContentSize.height)),
+        )
+    }
+}
+
+private fun copyToClipboard(context: Context, text: String) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    cm.setPrimaryClip(ClipData.newPlainText("JaText message", text))
+}
+
+@Composable
+private fun SheetButton(
+    label: String,
+    danger: Boolean,
+    dark: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val fill = when {
+        danger -> Color(0xFFEF4444)
+        dark -> Color.White.copy(alpha = 0.10f)
+        else -> Color.Black.copy(alpha = 0.05f)
+    }
+    Box(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(fill)
+            .clickable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (danger) Color.White else MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
+@Composable
+private fun UndoBar(label: String, progress: Float, dark: Boolean, onUndo: () -> Unit) {
+    Column(
+        Modifier
+            .widthIn(max = 320.dp)
+            .fillMaxWidth()
+            .glass(RoundedCornerShape(18.dp), dark, alpha = 0.92f),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Text(
+                "Undo",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Blue,
+                modifier = Modifier.clickable(onClick = onUndo).padding(4.dp),
+            )
+        }
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier.fillMaxWidth().height(3.dp),
+            color = Blue,
+            trackColor = Color.Transparent,
+        )
+    }
+}
+
+@Composable
+private fun SelectBar(count: Int, dark: Boolean, onCancel: () -> Unit, onUnsend: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .glass(RoundedCornerShape(26.dp), dark, alpha = 0.8f)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "Cancel",
+            fontSize = 15.sp,
+            color = Blue,
+            modifier = Modifier.clickable(onClick = onCancel).padding(4.dp),
+        )
+        Text(
+            "$count selected",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f),
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            "Unsend",
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (count > 0) Color(0xFFEF4444) else Color(0xFFEF4444).copy(alpha = 0.35f),
+            modifier = Modifier
+                .clickable(enabled = count > 0, onClick = onUnsend)
+                .padding(4.dp),
+        )
     }
 }
 

@@ -382,3 +382,32 @@ begin
     alter publication supabase_realtime add table public.friend_requests;
   end if;
 end $$;
+
+-- Message actions: unsend, unsend-for-me, reply ----------------------------
+
+create table if not exists public.message_hides (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  message_id uuid not null references public.messages(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_id, message_id)
+);
+alter table public.message_hides enable row level security;
+drop policy if exists "hides_select_own" on public.message_hides;
+create policy "hides_select_own" on public.message_hides
+  for select using (auth.uid() = user_id);
+drop policy if exists "hides_insert_own" on public.message_hides;
+create policy "hides_insert_own" on public.message_hides
+  for insert with check (auth.uid() = user_id);
+drop policy if exists "hides_delete_own" on public.message_hides;
+create policy "hides_delete_own" on public.message_hides
+  for delete using (auth.uid() = user_id);
+grant select, insert, delete on public.message_hides to authenticated;
+
+-- Senders may unsend (delete) their own messages for everyone.
+drop policy if exists "messages_delete_own" on public.messages;
+create policy "messages_delete_own" on public.messages
+  for delete using (auth.uid() = sender_id);
+grant delete on public.messages to authenticated;
+
+alter table public.messages
+  add column if not exists reply_to uuid references public.messages(id) on delete set null;

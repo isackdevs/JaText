@@ -70,7 +70,14 @@ data class MessageRow(
     val sender_id: String,
     val content: String,
     val created_at: String,
+    val reply_to: String? = null,
 )
+
+@Serializable
+data class HiddenRow(val message_id: String)
+
+@Serializable
+data class HideInsert(val user_id: String, val message_id: String)
 
 @Serializable
 data class FriendRow(val friend_id: String)
@@ -84,7 +91,12 @@ data class FriendRequestRow(
 )
 
 @Serializable
-data class NewMessage(val conversation_id: String, val sender_id: String, val content: String)
+data class NewMessage(
+    val conversation_id: String,
+    val sender_id: String,
+    val content: String,
+    val reply_to: String? = null,
+)
 
 object Repo {
     suspend fun profile(uid: String): ProfileRow? =
@@ -134,10 +146,31 @@ object Repo {
             limit(100)
         }.decodeList<MessageRow>()
 
-    suspend fun sendMessage(conversationId: String, senderId: String, content: String): MessageRow =
+    suspend fun sendMessage(
+        conversationId: String,
+        senderId: String,
+        content: String,
+        replyTo: String? = null,
+    ): MessageRow =
         supabase.from("messages")
-            .insert(NewMessage(conversationId, senderId, content)) { select() }
+            .insert(NewMessage(conversationId, senderId, content, replyTo)) { select() }
             .decodeSingle<MessageRow>()
+
+    /** Unsend for everyone. The database only lets the sender delete their own rows. */
+    suspend fun deleteMessages(ids: List<String>) {
+        if (ids.isEmpty()) return
+        supabase.from("messages").delete { filter { isIn("id", ids) } }
+    }
+
+    /** Ids I have unsent just for me. */
+    suspend fun hiddenIds(): List<String> =
+        supabase.from("message_hides").select().decodeList<HiddenRow>().map { it.message_id }
+
+    /** Unsend for me only. */
+    suspend fun hideMessages(uid: String, ids: List<String>) {
+        if (ids.isEmpty()) return
+        supabase.from("message_hides").insert(ids.map { HideInsert(uid, it) })
+    }
 
     suspend fun pendingRequestCount(uid: String): Int =
         supabase.from("friend_requests").select {

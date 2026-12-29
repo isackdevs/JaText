@@ -389,6 +389,7 @@ export default function ChatApp() {
             key={activeConversation.id}
             user={user}
             conversation={activeConversation}
+            conversations={conversations}
             onBack={() => select(null)}
             onOpenChat={onCreate}
           />
