@@ -1,0 +1,55 @@
+package com.jmrc.jatext
+
+import android.content.Intent
+import android.content.res.Configuration
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+
+class MainActivity : ComponentActivity() {
+    private val vm: AppViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // Dark status and nav bars that match the canvas, with the clock visible.
+        val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val dark = vm.isDark(systemDark)
+        val barColor = if (dark) 0xFF0A0D12.toInt() else 0xFFF1F5F9.toInt()
+        enableEdgeToEdge(
+            statusBarStyle = if (dark) SystemBarStyle.dark(barColor) else SystemBarStyle.light(barColor, barColor),
+            navigationBarStyle = if (dark) SystemBarStyle.dark(barColor) else SystemBarStyle.light(barColor, barColor),
+        )
+        vm.handleDeeplink(intent)
+
+        setContent {
+            val dark2 = vm.isDark(isSystemInDarkTheme())
+            JaTextTheme(dark = dark2) {
+                Box(Modifier.fillMaxSize().background(canvasBrush(dark2))) {
+                    when (vm.auth) {
+                        AuthState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = Blue)
+                        }
+                        AuthState.SignedOut -> LoginScreen(dark2)
+                        AuthState.SignedIn -> MainScreen(vm, dark2)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        vm.handleDeeplink(intent)
+    }
+}
