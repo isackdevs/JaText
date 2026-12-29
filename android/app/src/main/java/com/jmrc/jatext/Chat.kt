@@ -81,6 +81,8 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -196,13 +198,22 @@ fun ChatScreen(
                 }
             }
         }
+        // Explicitly open the socket first so a failure shows its real error.
+        dbgSub = "connecting"
+        try {
+            supabase.realtime.connect()
+            dbgSub = "connected"
+        } catch (e: Exception) {
+            dbgSub = "connect failed"
+            dbgErr = describeError(e)
+        }
         dbgSub = "subscribing"
         try {
-            ch.subscribe()
+            withTimeout(15_000) { ch.subscribe() }
             dbgSub = "ok"
         } catch (e: Exception) {
-            dbgSub = "failed"
-            dbgErr = e.message ?: e.javaClass.simpleName
+            dbgSub = if (e is TimeoutCancellationException) "timeout 15s" else "failed"
+            dbgErr = describeError(e)
         }
         channelRef = ch
         try {
@@ -347,10 +358,13 @@ fun ChatScreen(
 
         // TEMP debug readout (remove once typing works).
         Text(
-            "rt:$dbgRt sub:$dbgSub typing sent:$dbgSent got:$dbgRecv msgs got:$dbgIns $dbgErr",
+            "rt:$dbgRt\nsub:$dbgSub\ntyping sent:$dbgSent got:$dbgRecv\nmsgs got:$dbgIns\n$dbgErr",
             fontSize = 10.sp,
             color = Color(0xFFEF4444),
-            modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 120.dp),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 120.dp, start = 12.dp, end = 12.dp),
         )
 
         // Floating header: back (phone), avatar with name pill, video (not wired yet).
@@ -528,4 +542,17 @@ private fun TypingBubble(dark: Boolean) {
             )
         }
     }
+}
+
+/** Full exception chain for the debug readout, so the real cause is visible on screen. */
+private fun describeError(e: Throwable): String {
+    val parts = mutableListOf<String>()
+    var cur: Throwable? = e
+    var depth = 0
+    while (cur != null && depth < 4) {
+        parts += "${cur.javaClass.name}: ${cur.message ?: "(no message)"}"
+        cur = cur.cause
+        depth++
+    }
+    return parts.joinToString(" <- ")
 }
