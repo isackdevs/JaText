@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { Camera, ChevronRight, Image as ImageIcon, LogOut, Star } from "lucide-react";
+import { Camera, ChevronRight, Flag, Image as ImageIcon, Inbox, LogOut, Megaphone, Star } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import Avatar from "@/components/Avatar";
 import GlassModal from "@/components/GlassModal";
 import StarredModal from "@/components/StarredModal";
+import InboxModal from "@/components/InboxModal";
+import ReportsModal from "@/components/ReportsModal";
+import AnnouncementModal from "@/components/AnnouncementModal";
 import { applyTheme, readThemePref, THEME_KEY } from "@/utils/theme";
 import { loadStarred } from "@/utils/starred";
 import type { Conversation, ThemePref, UserInfo } from "@/types";
@@ -31,6 +34,14 @@ export default function SettingsModal({
   // Starred messages: the entry only shows when at least one still exists.
   const [starredCount, setStarredCount] = useState(0);
   const [showStarred, setShowStarred] = useState(false);
+  // Inbox is for everyone. Reports and announcements are for the moderator only.
+  const [isMod, setIsMod] = useState(false);
+  const [showInbox, setShowInbox] = useState(false);
+  const [showReports, setShowReports] = useState(false);
+  const [showAnnounce, setShowAnnounce] = useState(false);
+  useEffect(() => {
+    supabase.rpc("is_moderator").then(({ data }) => setIsMod(data === true));
+  }, [supabase]);
   useEffect(() => {
     let cancelled = false;
     loadStarred(supabase, user.id).then((rows) => {
@@ -398,6 +409,18 @@ export default function SettingsModal({
           </div>
         )}
 
+        <div className="px-5 pb-1 pt-4">
+          <div className="flex flex-col gap-2">
+            <SettingsRow icon={<Inbox size={15} className="text-[#007AFF]" />} label="Inbox" onClick={() => setShowInbox(true)} />
+            {isMod && (
+              <>
+                <SettingsRow icon={<Flag size={15} className="text-[#007AFF]" />} label="Reports" onClick={() => setShowReports(true)} />
+                <SettingsRow icon={<Megaphone size={15} className="text-[#007AFF]" />} label="Send announcement" onClick={() => setShowAnnounce(true)} />
+              </>
+            )}
+          </div>
+        </div>
+
         <div className="border-t border-black/5 px-5 py-4 dark:border-white/10">
           <button
             onClick={signOut}
@@ -424,6 +447,24 @@ export default function SettingsModal({
           }}
         />
       )}
+      {showInbox && <InboxModal userId={user.id} onClose={() => setShowInbox(false)} />}
+      {showReports && isMod && <ReportsModal onClose={() => setShowReports(false)} />}
+      {showAnnounce && isMod && <AnnouncementModal onClose={() => setShowAnnounce(false)} />}
     </GlassModal>
+  );
+}
+
+function SettingsRow({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className="flex h-11 w-full items-center justify-between rounded-full bg-black/5 px-4 text-[14px] font-medium text-[#1D1D1F] transition-all duration-150 hover:scale-[1.01] active:scale-95 dark:bg-white/10 dark:text-white"
+    >
+      <span className="flex items-center gap-2">
+        {icon}
+        {label}
+      </span>
+      <ChevronRight size={15} className="text-black/45 dark:text-white/45" />
+    </button>
   );
 }

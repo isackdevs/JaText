@@ -107,6 +107,15 @@ export default function ChatWindow({
   const [starredIds, setStarredIds] = useState<Set<string>>(new Set());
   const [pinIndex, setPinIndex] = useState(0);
   const [flashId, setFlashId] = useState<string | null>(null);
+  // My active timeout or ban (only one shows). Enforced in the database too.
+  const [sanction, setSanction] = useState<{ kind: string; expires_at: string } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [notice]);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -125,12 +134,14 @@ export default function ChatWindow({
     setOtherTyping(false);
 
     const load = async () => {
-      const { data } = await supabase
+      // Newest 500, then shown oldest first. (Ascending + limit gave the oldest 500.)
+      const { data: newest } = await supabase
         .from("messages")
         .select(MSG_COLS)
         .eq("conversation_id", conversation.id)
-        .order("created_at", { ascending: true })
+        .order("created_at", { ascending: false })
         .limit(500);
+      const data = newest ? [...newest].reverse() : null;
       const { data: hideRows } = await supabase
         .from("message_hides")
         .select("message_id");
@@ -141,7 +152,16 @@ export default function ChatWindow({
       const { data: starRows } = await supabase
         .from("message_stars")
         .select("message_id");
+      const { data: sanctionRows } = await supabase
+        .from("user_sanctions")
+        .select("kind, expires_at")
+        .gt("expires_at", new Date().toISOString())
+        .order("expires_at", { ascending: false })
+        .limit(1);
       if (!cancelled) {
+        setSanction(
+          (sanctionRows?.[0] as { kind: string; expires_at: string } | undefined) ?? null
+        );
         setMessages((data ?? []) as ChatMessage[]);
         setHidden(
           new Set((hideRows ?? []).map((r) => r.message_id as string))
@@ -228,15 +248,20 @@ export default function ChatWindow({
   useEffect(() => {
     const onVis = async () => {
       if (document.visibilityState !== "visible") return;
-      const { data } = await supabase
+      const { data: newest } = await supabase
         .from("messages")
         .select(MSG_COLS)
         .eq("conversation_id", conversation.id)
-        .order("created_at", { ascending: true })
+        .order("created_at", { ascending: false })
         .limit(500);
-      if (!data) return;
-      const rows = data as ChatMessage[];
+      if (!newest) return;
+      const rows = [...newest].reverse() as ChatMessage[];
+      const oldestRow = rows.length > 0 ? new Date(rows[0].created_at).getTime() : Infinity;
       setMessages((prev) => {
+        // Older messages outside the newest-500 window stay as they were.
+        const older = prev.filter(
+          (m) => !m.pending && new Date(m.created_at).getTime() < oldestRow
+        );
         const keep = prev.filter(
           (m) =>
             m.pending &&
@@ -251,7 +276,7 @@ export default function ChatWindow({
                 ) < 15000
             )
         );
-        return [...rows, ...keep];
+        return [...older, ...rows, ...keep];
       });
     };
     document.addEventListener("visibilitychange", onVis);
@@ -417,6 +442,7 @@ export default function ChatWindow({
     async (contentOverride?: string, replyOverride?: string | null) => {
       const content = (contentOverride ?? text).trim();
       if (!content) return;
+      if (sanction && new Date(sanction.expires_at).getTime() > Date.now()) return;
       const parent =
         contentOverride === undefined
           ? replyTo
@@ -484,7 +510,7 @@ export default function ChatWindow({
         );
       });
     },
-    [text, replyTo, conversation.id, user.id, supabase]
+    [text, replyTo, conversation.id, user.id, supabase, sanction]
   );
 
   const retry = (failed: ChatMessage) => {
@@ -586,17 +612,29 @@ export default function ChatWindow({
     setSelected(new Set());
   };
 
+  const sanctionActive =
+    sanction !== null && new Date(sanction.expires_at).getTime() > Date.now();
+  const sanctionUntil = sanction
+    ? new Date(sanction.expires_at).toLocaleString("en-MY", {
+        timeZone: "Asia/Kuala_Lumpur",
+        dateStyle: "medium",
+        timeStyle: "short",
+      })
+    : "";
+
+  // Report another person's message. The database records it and notifies the reporter.
+  const reportMessage = async (m: ChatMessage) => {
+    const { error } = await supabase.rpc("report_message", { p_message: dbId(m) });
+    if (error) {
+      setNotice(error.message.includes("already") ? "You already reported this message." : "Could not send the report.");
+      return;
+    }
+    setNotice("Report sent. Check your inbox in Settings.");
+  };
+
   // Menu actions for one message.
   const menuItems = (m: ChatMessage) => {
     const mine = m.sender_id === user.id;
-    const soon = (label: string, icon: ReactNode) => ({
-      key: label,
-      label,
-      icon,
-      soon: true,
-      danger: false,
-      run: () => {},
-    });
     const item = (
       label: string,
       icon: ReactNode,
@@ -647,7 +685,10 @@ export default function ChatWindow({
     }
     return [
       ...common,
-      soon("Report", <Flag key="rp" size={16} />),
+      item("Report", <Flag key="rp" size={16} />, () => {
+        setMenu(null);
+        void reportMessage(m);
+      }),
       item(
         "Unsend for me",
         <Trash2 key="ufm" size={16} />,
@@ -972,6 +1013,13 @@ export default function ChatWindow({
           }}
           className="absolute inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex flex-col items-center gap-2 px-3"
         >
+          {(sanctionActive || notice) && (
+            <div className="flex w-full max-w-xl animate-[jatext-pop-in_0.18s_ease-out] items-center justify-center rounded-2xl border border-white/60 bg-white/85 px-4 py-2 text-center text-[13px] text-[#1D1D1F] shadow-[0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1a1d22]/90 dark:text-white">
+              {sanctionActive
+                ? `You're ${sanction?.kind === "ban" ? "banned" : "timed out"} from sending messages until ${sanctionUntil}.`
+                : notice}
+            </div>
+          )}
           {replyTo && (
             <div className="flex w-full max-w-xl animate-[jatext-pop-in_0.18s_ease-out] items-center gap-2 rounded-2xl border border-white/60 bg-white/85 px-3 py-2 shadow-[0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1a1d22]/90">
               <div className="min-w-0 flex-1 border-l-2 border-[#007AFF] pl-2">
@@ -1008,7 +1056,8 @@ export default function ChatWindow({
               value={text}
               onChange={onChange}
               onKeyDown={onKeyDown}
-              placeholder="Message"
+              disabled={sanctionActive}
+              placeholder={sanctionActive ? "Messaging paused" : "Message"}
               className="max-h-40 flex-1 resize-none bg-transparent px-1 py-1.5 text-[16px] text-[#1D1D1F] outline-none placeholder:text-black/30 dark:text-white dark:placeholder:text-white/30"
             />
             {text.trim().length > 0 ? (

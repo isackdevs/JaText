@@ -461,3 +461,275 @@ create policy "stars_delete_own" on public.message_stars
 
 grant select, insert, delete on public.message_pins to authenticated;
 grant select, insert, delete on public.message_stars to authenticated;
+
+-- Moderation, reports, sanctions, inbox, and announcements -----------------
+
+-- Moderators: the one admin account, matched on its confirmed email.
+create or replace function public.is_moderator()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, auth
+as $$
+  select exists (
+    select 1 from auth.users u
+    where u.id = auth.uid()
+      and u.email_confirmed_at is not null
+      and lower(u.email) = 'aidilzafri2013@gmail.com'
+  );
+$$;
+
+create table if not exists public.message_reports (
+  id uuid primary key default gen_random_uuid(),
+  reporter_id uuid not null references public.profiles(id) on delete cascade,
+  message_id uuid references public.messages(id) on delete set null,
+  reported_user_id uuid references public.profiles(id) on delete set null,
+  conversation_id uuid references public.conversations(id) on delete set null,
+  -- Snapshot of the text so moderators still see it after a takedown.
+  content text not null,
+  status text not null default 'open' check (status in ('open', 'resolved')),
+  resolution text,
+  created_at timestamptz not null default now(),
+  resolved_at timestamptz,
+  unique (reporter_id, message_id)
+);
+
+create table if not exists public.user_sanctions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  kind text not null check (kind in ('timeout', 'ban')),
+  expires_at timestamptz not null,
+  report_id uuid references public.message_reports(id) on delete set null,
+  created_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  title text not null,
+  body text not null default '',
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.announcements (
+  id uuid primary key default gen_random_uuid(),
+  title text not null check (char_length(title) between 1 and 120),
+  body text not null default '' check (char_length(body) <= 2000),
+  created_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.announcement_dismissals (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  announcement_id uuid not null references public.announcements(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_id, announcement_id)
+);
+
+alter table public.message_reports enable row level security;
+alter table public.user_sanctions enable row level security;
+alter table public.notifications enable row level security;
+alter table public.announcements enable row level security;
+alter table public.announcement_dismissals enable row level security;
+
+-- Reports: reporter sees their own; moderators see all. Writes only through RPCs.
+drop policy if exists "reports_select" on public.message_reports;
+create policy "reports_select" on public.message_reports
+  for select using (reporter_id = auth.uid() or public.is_moderator());
+
+-- Sanctions: the user sees their own; moderators see all. Writes only through RPCs.
+drop policy if exists "sanctions_select" on public.user_sanctions;
+create policy "sanctions_select" on public.user_sanctions
+  for select using (user_id = auth.uid() or public.is_moderator());
+
+-- Inbox: each user sees and deletes their own notifications.
+drop policy if exists "notifications_select_own" on public.notifications;
+create policy "notifications_select_own" on public.notifications
+  for select using (user_id = auth.uid());
+drop policy if exists "notifications_delete_own" on public.notifications;
+create policy "notifications_delete_own" on public.notifications
+  for delete using (user_id = auth.uid());
+
+-- Announcements: everyone reads them. Writes only through send_announcement.
+drop policy if exists "announcements_select" on public.announcements;
+create policy "announcements_select" on public.announcements
+  for select using (auth.uid() is not null);
+
+-- Each user can hide an announcement from their own inbox.
+drop policy if exists "dismissals_select_own" on public.announcement_dismissals;
+create policy "dismissals_select_own" on public.announcement_dismissals
+  for select using (user_id = auth.uid());
+drop policy if exists "dismissals_insert_own" on public.announcement_dismissals;
+create policy "dismissals_insert_own" on public.announcement_dismissals
+  for insert with check (user_id = auth.uid());
+
+grant select on public.message_reports, public.user_sanctions, public.announcements to authenticated;
+grant select, delete on public.notifications to authenticated;
+grant select, insert on public.announcement_dismissals to authenticated;
+
+-- A timeout or a ban both stop sending. This check sits on the messages insert policy.
+create or replace function public.is_sanctioned(p_user uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.user_sanctions s
+    where s.user_id = p_user and s.expires_at > now()
+  );
+$$;
+
+drop policy if exists "messages_insert" on public.messages;
+create policy "messages_insert" on public.messages
+  for insert with check (
+    auth.uid() = sender_id
+    and public.is_participant(conversation_id)
+    and not public.is_sanctioned(auth.uid())
+  );
+
+-- Any participant reports another person's message. One report per reporter per message.
+create or replace function public.report_message(p_message uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_me uuid := auth.uid();
+  m public.messages%rowtype;
+  v_id uuid;
+begin
+  if v_me is null then raise exception 'Sign in first'; end if;
+  select * into m from public.messages where id = p_message;
+  if not found then raise exception 'That message is no longer available'; end if;
+  if not public.is_participant(m.conversation_id) then raise exception 'Not allowed'; end if;
+  if m.sender_id = v_me then raise exception 'You cannot report your own message'; end if;
+
+  insert into public.message_reports (reporter_id, message_id, reported_user_id, conversation_id, content)
+  values (v_me, m.id, m.sender_id, m.conversation_id, m.content)
+  on conflict (reporter_id, message_id) do nothing
+  returning id into v_id;
+
+  if v_id is not null then
+    insert into public.notifications (user_id, title, body)
+    values (v_me, 'Thank you for reporting a message to JaText!', '');
+  else
+    select id into v_id from public.message_reports
+    where reporter_id = v_me and message_id = m.id;
+  end if;
+  return v_id;
+end;
+$$;
+
+-- Moderator action: take down the message and/or timeout or ban the sender.
+create or replace function public.moderate_report(
+  p_report uuid,
+  p_takedown boolean,
+  p_sanction text,
+  p_amount int default null,
+  p_unit text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  r public.message_reports%rowtype;
+  rec record;
+  v_expires timestamptz := null;
+  v_summary text;
+begin
+  if not public.is_moderator() then raise exception 'Not allowed'; end if;
+  select * into r from public.message_reports where id = p_report;
+  if not found then raise exception 'Report not found'; end if;
+  if r.status <> 'open' then raise exception 'This report is already resolved'; end if;
+  if p_sanction not in ('none', 'timeout', 'ban') then raise exception 'Unknown action'; end if;
+
+  if p_sanction <> 'none' then
+    if p_amount is null or p_amount < 1 or p_amount > 1000 then
+      raise exception 'Duration must be between 1 and 1000';
+    end if;
+    v_expires := case p_unit
+      when 'minutes' then now() + make_interval(mins => p_amount)
+      when 'hours'   then now() + make_interval(hours => p_amount)
+      when 'days'    then now() + make_interval(days => p_amount)
+      when 'months'  then now() + make_interval(months => p_amount)
+      when 'years'   then now() + make_interval(years => p_amount)
+      else null
+    end;
+    if v_expires is null then raise exception 'Unknown duration unit'; end if;
+  end if;
+
+  v_summary := concat_ws(
+    ', ',
+    case when p_takedown then 'message taken down' end,
+    case when p_sanction <> 'none' then p_sanction || ' ' || p_amount || ' ' || p_unit end
+  );
+  if v_summary is null or v_summary = '' then v_summary := 'no action'; end if;
+
+  -- Resolve this report. A takedown also resolves every open report on the same message.
+  for rec in
+    select mr.id, mr.reporter_id from public.message_reports mr
+    where mr.status = 'open'
+      and (mr.id = p_report or (p_takedown and r.message_id is not null and mr.message_id = r.message_id))
+  loop
+    update public.message_reports
+    set status = 'resolved', resolved_at = now(), resolution = v_summary
+    where id = rec.id;
+
+    insert into public.notifications (user_id, title, body)
+    values (
+      rec.reporter_id,
+      case when p_takedown
+        then 'We have taken action and successfully taken down the message. Thanks for making JaText safe!'
+        else 'We have reviewed your report and taken action. Thanks for making JaText safe!'
+      end,
+      ''
+    );
+  end loop;
+
+  if p_takedown and r.message_id is not null then
+    delete from public.messages where id = r.message_id;
+  end if;
+
+  if p_sanction <> 'none' and r.reported_user_id is not null then
+    insert into public.user_sanctions (user_id, kind, expires_at, report_id, created_by)
+    values (r.reported_user_id, p_sanction, v_expires, p_report, auth.uid());
+  end if;
+end;
+$$;
+
+-- Moderator: public announcement, shown in every user's inbox.
+create or replace function public.send_announcement(p_title text, p_body text)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare v_id uuid;
+begin
+  if not public.is_moderator() then raise exception 'Not allowed'; end if;
+  if p_title is null or char_length(trim(p_title)) = 0 then raise exception 'Title is required'; end if;
+  insert into public.announcements (title, body, created_by)
+  values (trim(p_title), coalesce(trim(p_body), ''), auth.uid())
+  returning id into v_id;
+  return v_id;
+end;
+$$;
+
+-- Only signed-in users may call these. Nobody else gets execute.
+revoke all on function public.is_moderator() from public, anon;
+revoke all on function public.is_sanctioned(uuid) from public, anon;
+revoke all on function public.report_message(uuid) from public, anon;
+revoke all on function public.moderate_report(uuid, boolean, text, int, text) from public, anon;
+revoke all on function public.send_announcement(text, text) from public, anon;
+grant execute on function public.is_moderator() to authenticated;
+grant execute on function public.is_sanctioned(uuid) to authenticated;
+grant execute on function public.report_message(uuid) to authenticated;
+grant execute on function public.moderate_report(uuid, boolean, text, int, text) to authenticated;
+grant execute on function public.send_announcement(text, text) to authenticated;

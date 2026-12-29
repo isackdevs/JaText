@@ -7,6 +7,7 @@ import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.realtime.Realtime
 import io.github.jan.supabase.storage.Storage
@@ -101,6 +102,50 @@ data class StarredMessage(
 )
 
 @Serializable
+data class NotificationRow(
+    val id: String,
+    val title: String,
+    val body: String = "",
+    val created_at: String,
+)
+
+@Serializable
+data class AnnouncementRow(
+    val id: String,
+    val title: String,
+    val body: String = "",
+    val created_at: String,
+)
+
+@Serializable
+data class DismissalRow(val announcement_id: String)
+
+@Serializable
+data class DismissalInsert(val user_id: String, val announcement_id: String)
+
+/** Name fields of a profile embedded in a report row. */
+@Serializable
+data class PersonRef(
+    val full_name: String? = null,
+    val username: String? = null,
+    val email: String? = null,
+)
+
+@Serializable
+data class ReportRow(
+    val id: String,
+    val content: String,
+    val created_at: String,
+    val status: String = "open",
+    val resolution: String? = null,
+    val reporter: PersonRef? = null,
+    val reported: PersonRef? = null,
+)
+
+@Serializable
+data class SanctionRow(val kind: String, val expires_at: String)
+
+@Serializable
 data class FriendRow(val friend_id: String)
 
 @Serializable
@@ -149,12 +194,13 @@ object Repo {
             limit(500)
         }.decodeList<MessageRow>()
 
+    /** Newest 500 messages, returned oldest first. (Ascending + limit gave the oldest 500.) */
     suspend fun messages(conversationId: String): List<MessageRow> =
         supabase.from("messages").select {
             filter { eq("conversation_id", conversationId) }
-            order("created_at", Order.ASCENDING)
+            order("created_at", Order.DESCENDING)
             limit(500)
-        }.decodeList<MessageRow>()
+        }.decodeList<MessageRow>().reversed()
 
     /** Messages at or after [since] (inclusive; duplicates are dropped by id on the client). */
     suspend fun messagesSince(conversationId: String, since: String?): List<MessageRow> =
@@ -255,6 +301,87 @@ object Repo {
             )
         }
     }
+
+    // ---- Reports, sanctions, inbox, announcements -----------------------
+
+    /** True only for the moderator account. The database decides. */
+    suspend fun isModerator(): Boolean =
+        supabase.postgrest.rpc("is_moderator").decodeAs<Boolean>()
+
+    /** Report another person's message. The database notifies me. Already reported is a no-op. */
+    suspend fun reportMessage(messageId: String) {
+        supabase.postgrest.rpc("report_message", buildJsonObject { put("p_message", messageId) })
+    }
+
+    /** Moderator action. [sanction] is "none", "timeout", or "ban". [amount] and [unit] apply to timeouts and bans. */
+    suspend fun moderateReport(
+        reportId: String,
+        takedown: Boolean,
+        sanction: String,
+        amount: Int?,
+        unit: String?,
+    ) {
+        supabase.postgrest.rpc("moderate_report", buildJsonObject {
+            put("p_report", reportId)
+            put("p_takedown", takedown)
+            put("p_sanction", sanction)
+            put("p_amount", amount)
+            put("p_unit", unit)
+        })
+    }
+
+    /** Moderator: announcement for every user's inbox. */
+    suspend fun sendAnnouncement(title: String, body: String) {
+        supabase.postgrest.rpc("send_announcement", buildJsonObject {
+            put("p_title", title)
+            put("p_body", body)
+        })
+    }
+
+    suspend fun reports(): List<ReportRow> =
+        supabase.from("message_reports").select(
+            Columns.raw(
+                "id, content, created_at, status, resolution, " +
+                    "reporter:profiles!reporter_id(full_name, username, email), " +
+                    "reported:profiles!reported_user_id(full_name, username, email)"
+            )
+        ) {
+            order("created_at", Order.DESCENDING)
+            limit(200)
+        }.decodeList<ReportRow>()
+
+    suspend fun notifications(): List<NotificationRow> =
+        supabase.from("notifications").select {
+            order("created_at", Order.DESCENDING)
+            limit(200)
+        }.decodeList<NotificationRow>()
+
+    suspend fun announcements(): List<AnnouncementRow> =
+        supabase.from("announcements").select {
+            order("created_at", Order.DESCENDING)
+            limit(100)
+        }.decodeList<AnnouncementRow>()
+
+    suspend fun dismissedAnnouncementIds(): List<String> =
+        supabase.from("announcement_dismissals").select().decodeList<DismissalRow>()
+            .map { it.announcement_id }
+
+    suspend fun deleteNotification(id: String) {
+        supabase.from("notifications").delete { filter { eq("id", id) } }
+    }
+
+    /** Hides an announcement for me only. */
+    suspend fun dismissAnnouncement(uid: String, announcementId: String) {
+        supabase.from("announcement_dismissals").insert(DismissalInsert(uid, announcementId))
+    }
+
+    /** My active timeout or ban, if any. */
+    suspend fun activeSanction(): SanctionRow? =
+        supabase.from("user_sanctions").select {
+            filter { gt("expires_at", java.time.OffsetDateTime.now().toString()) }
+            order("expires_at", Order.DESCENDING)
+            limit(1)
+        }.decodeList<SanctionRow>().firstOrNull()
 
     suspend fun pendingRequestCount(uid: String): Int =
         supabase.from("friend_requests").select {
