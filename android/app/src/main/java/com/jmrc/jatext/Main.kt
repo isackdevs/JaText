@@ -287,12 +287,12 @@ fun EmptyChat() {
                 Icon(Icons.Filled.Chat, contentDescription = null, tint = Color.White)
             }
             Spacer(Modifier.height(16.dp))
-            Text("Your conversations", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Ink.copy(alpha = 0.6f))
+            Text("Your conversations", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f))
             Spacer(Modifier.height(4.dp))
             Text(
                 "Pick a chat on the left, or open People to add friends.",
                 fontSize = 13.sp,
-                color = Ink.copy(alpha = 0.4f),
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f),
             )
         }
     }

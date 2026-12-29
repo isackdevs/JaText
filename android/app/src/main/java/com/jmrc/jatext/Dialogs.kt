@@ -16,6 +16,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -576,7 +578,8 @@ fun SettingsDialog(vm: AppViewModel, me: ProfileRow, dark: Boolean, onClose: () 
             ModalTitle("Settings", close)
             Column(
                 Modifier
-                    .heightIn(max = 560.dp)
+                    .heightIn(max = 600.dp)
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 20.dp),
             ) {
