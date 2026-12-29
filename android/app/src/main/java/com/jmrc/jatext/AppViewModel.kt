@@ -32,6 +32,9 @@ data class ConvUi(
 
 enum class AuthState { Loading, SignedOut, SignedIn }
 
+/** Asks the chat for [convId] to scroll to [messageId] once. [nonce] makes repeat jumps fire. */
+data class JumpTo(val convId: String, val messageId: String, val nonce: Long = System.nanoTime())
+
 /** App-wide state: session, the conversation list, and live updates. */
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("jatext", 0)
@@ -42,6 +45,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val convs = mutableStateListOf<ConvUi>()
     var requestCount by mutableIntStateOf(0)
     var activeId by mutableStateOf<String?>(null)
+    var jump by mutableStateOf<JumpTo?>(null)
     var themePref by mutableStateOf(prefs.getString("theme", "auto") ?: "auto")
 
     private var rtJob: Job? = null

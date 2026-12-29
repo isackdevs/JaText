@@ -80,6 +80,27 @@ data class HiddenRow(val message_id: String)
 data class HideInsert(val user_id: String, val message_id: String)
 
 @Serializable
+data class PinRow(val message_id: String, val created_at: String? = null)
+
+@Serializable
+data class PinInsert(val user_id: String, val message_id: String)
+
+@Serializable
+data class StarRow(val message_id: String, val created_at: String? = null)
+
+@Serializable
+data class StarInsert(val user_id: String, val message_id: String)
+
+/** One starred message for the Settings list. */
+data class StarredMessage(
+    val id: String,
+    val conversationId: String,
+    val content: String,
+    val createdAt: String,
+    val starredAt: String,
+)
+
+@Serializable
 data class FriendRow(val friend_id: String)
 
 @Serializable
@@ -170,6 +191,69 @@ object Repo {
     suspend fun hideMessages(uid: String, ids: List<String>) {
         if (ids.isEmpty()) return
         supabase.from("message_hides").insert(ids.map { HideInsert(uid, it) })
+    }
+
+    /** My pinned message ids, newest pin first. RLS limits this to my own pins. */
+    suspend fun pinnedIds(): List<String> =
+        supabase.from("message_pins").select { order("created_at", Order.DESCENDING) }
+            .decodeList<PinRow>().map { it.message_id }
+
+    /** Pin for me only. Other people in the chat never see it. */
+    suspend fun pin(uid: String, messageId: String) {
+        supabase.from("message_pins").insert(PinInsert(uid, messageId))
+    }
+
+    suspend fun unpin(uid: String, messageId: String) {
+        supabase.from("message_pins").delete {
+            filter {
+                eq("user_id", uid)
+                eq("message_id", messageId)
+            }
+        }
+    }
+
+    /** My starred message ids, newest star first. */
+    suspend fun starredIds(): List<String> =
+        supabase.from("message_stars").select { order("created_at", Order.DESCENDING) }
+            .decodeList<StarRow>().map { it.message_id }
+
+    suspend fun star(uid: String, messageId: String) {
+        supabase.from("message_stars").insert(StarInsert(uid, messageId))
+    }
+
+    suspend fun unstar(uid: String, messageId: String) {
+        supabase.from("message_stars").delete {
+            filter {
+                eq("user_id", uid)
+                eq("message_id", messageId)
+            }
+        }
+    }
+
+    /**
+     * My starred messages, newest star first. A message removed for everyone is gone
+     * (its star cascades), and one I unsent for myself is dropped here.
+     */
+    suspend fun starredMessages(): List<StarredMessage> {
+        val stars = supabase.from("message_stars").select { order("created_at", Order.DESCENDING) }
+            .decodeList<StarRow>()
+        if (stars.isEmpty()) return emptyList()
+        val ids = stars.map { it.message_id }
+        val messages = supabase.from("messages").select { filter { isIn("id", ids) } }
+            .decodeList<MessageRow>().associateBy { it.id }
+        val hidden = supabase.from("message_hides").select { filter { isIn("message_id", ids) } }
+            .decodeList<HiddenRow>().map { it.message_id }.toSet()
+        return stars.mapNotNull { s ->
+            val m = messages[s.message_id] ?: return@mapNotNull null
+            if (s.message_id in hidden || m.conversation_id == null) return@mapNotNull null
+            StarredMessage(
+                id = m.id,
+                conversationId = m.conversation_id,
+                content = m.content,
+                createdAt = m.created_at,
+                starredAt = s.created_at.orEmpty(),
+            )
+        }
     }
 
     suspend fun pendingRequestCount(uid: String): Int =

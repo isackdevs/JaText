@@ -172,6 +172,7 @@ export default function Sidebar({
       {showSettings && (
         <SettingsModal
           user={user}
+          conversations={conversations}
           onClose={() => setShowSettings(false)}
           onUpdated={onProfileUpdated}
           onSignedOut={handleSignedOut}
