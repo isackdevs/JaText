@@ -18,8 +18,10 @@ android {
         applicationId = "com.jmrc.jatext"
         minSdk = 26
         targetSdk = 36
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "1.0.$versionCode"
+        // Offset keeps every CI build above the PWABuilder package's version code, so Android accepts the update.
+        val runNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        versionCode = 1000 + runNumber
+        versionName = "1.0.$runNumber"
     }
 
     signingConfigs {
