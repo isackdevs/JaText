@@ -43,9 +43,17 @@ class MainActivity : ComponentActivity() {
                         AuthState.SignedOut -> LoginScreen(dark2)
                         AuthState.SignedIn -> MainScreen(vm, dark2)
                     }
+                    vm.updater.update?.takeIf { !vm.updater.dismissed }?.let { info ->
+                        UpdateDialog(info, vm.updater, dark2) { vm.updater.dismissed = true }
+                    }
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        vm.updater.resumeIfPending(this)
     }
 
     override fun onNewIntent(intent: Intent) {
