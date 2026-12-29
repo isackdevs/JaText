@@ -48,7 +48,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,12 +80,6 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.TimeoutCancellationException
-import io.ktor.client.HttpClient
-import io.ktor.client.engine.okhttp.OkHttp
-import io.ktor.client.plugins.websocket.WebSockets
-import io.ktor.client.plugins.websocket.webSocket
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -138,15 +131,6 @@ fun ChatScreen(
     var text by remember(conv.id) { mutableStateOf("") }
     var otherTyping by remember(conv.id) { mutableStateOf(false) }
     var channelRef by remember(conv.id) { mutableStateOf<RealtimeChannel?>(null) }
-    // TEMP debug readout: shows where realtime breaks on this device.
-    var dbgRt by remember { mutableStateOf("?") }
-    var dbgSub by remember(conv.id) { mutableStateOf("-") }
-    var dbgSent by remember(conv.id) { mutableIntStateOf(0) }
-    var dbgRecv by remember(conv.id) { mutableIntStateOf(0) }
-    var dbgIns by remember(conv.id) { mutableIntStateOf(0) }
-    var dbgErr by remember(conv.id) { mutableStateOf("") }
-    var dbgProbe by remember { mutableStateOf("testing") }
-    var dbgHist by remember(conv.id) { mutableStateOf("") }
     var lastTypingSent by remember(conv.id) { mutableLongStateOf(0L) }
     var showProfile by remember { mutableStateOf(false) }
     val listState: LazyListState = rememberLazyListState()
@@ -183,16 +167,7 @@ fun ChatScreen(
 
         var hideJob: Job? = null
         launch {
-            supabase.realtime.status.collect {
-                dbgRt = it.toString()
-                dbgHist = (dbgHist + " " + it.toString()).takeLast(160)
-            }
-        }
-        // Raw websocket test, independent of the Supabase library.
-        launch { dbgProbe = probeWebSocket() }
-        launch {
             inserts.collect { action ->
-                dbgIns++
                 val m = action.decodeRecord<MessageRow>()
                 // RLS limits the feed to my chats; keep only this conversation's rows.
                 if (m.conversation_id == conv.id) applyIncoming(bubbles, m)
@@ -200,7 +175,6 @@ fun ChatScreen(
         }
         launch {
             typing.collect { payload ->
-                dbgRecv++
                 val sender = payload["user_id"]?.jsonPrimitive?.content
                 if (sender == null || sender == me.id) return@collect
                 hideJob?.cancel()
@@ -211,23 +185,9 @@ fun ChatScreen(
                 }
             }
         }
-        // Explicitly open the socket first so a failure shows its real error.
-        dbgSub = "connecting"
-        try {
-            supabase.realtime.connect()
-            dbgSub = "connected"
-        } catch (e: Exception) {
-            dbgSub = "connect failed"
-            dbgErr = describeError(e)
-        }
-        dbgSub = "subscribing"
-        try {
-            withTimeout(15_000) { ch.subscribe() }
-            dbgSub = "ok"
-        } catch (e: Exception) {
-            dbgSub = if (e is TimeoutCancellationException) "timeout 15s" else "failed"
-            dbgErr = describeError(e)
-        }
+        // Open the socket, then join. If the join fails, live updates fall back to the 2s poll.
+        runCatching { supabase.realtime.connect() }
+        runCatching { ch.subscribe() }
         channelRef = ch
         try {
             awaitCancellation()
@@ -369,17 +329,6 @@ fun ChatScreen(
             }
         }
 
-        // TEMP debug readout (remove once typing works).
-        Text(
-            "rt:$dbgRt\nsub:$dbgSub\ntyping sent:$dbgSent got:$dbgRecv\nmsgs got:$dbgIns\nws: $dbgProbe\nhist:$dbgHist\n$dbgErr",
-            fontSize = 10.sp,
-            color = Color(0xFFEF4444),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 120.dp, start = 12.dp, end = 12.dp),
-        )
-
         // Floating header: back (phone), avatar with name pill, video (not wired yet).
         Box(
             Modifier
@@ -457,18 +406,13 @@ fun ChatScreen(
                         if (now - lastTypingSent > TYPING_SEND_MS) {
                             lastTypingSent = now
                             val c = channelRef
-                            if (c == null) {
-                                dbgErr = "no channel yet"
-                            } else {
+                            if (c != null) {
                                 scope.launch {
-                                    try {
+                                    runCatching {
                                         c.broadcast(
                                             event = "typing",
                                             message = buildJsonObject { put("user_id", me.id) },
                                         )
-                                        dbgSent++
-                                    } catch (e: Exception) {
-                                        dbgErr = "send: ${e.message ?: e.javaClass.simpleName}"
                                     }
                                 }
                             }
@@ -551,41 +495,8 @@ private fun TypingBubble(dark: Boolean) {
                 Modifier
                     .size(8.dp)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = alpha * (if (dark) 0.55f else 0.45f)))
+                    .background(if (dark) Color.White.copy(alpha = alpha * 0.85f) else Color.Black.copy(alpha = alpha * 0.45f))
             )
         }
-    }
-}
-
-/** Full exception chain for the debug readout, so the real cause is visible on screen. */
-private fun describeError(e: Throwable): String {
-    val parts = mutableListOf<String>()
-    var cur: Throwable? = e
-    var depth = 0
-    while (cur != null && depth < 4) {
-        parts += "${cur.javaClass.name}: ${cur.message ?: "(no message)"}"
-        cur = cur.cause
-        depth++
-    }
-    return parts.joinToString(" <- ")
-}
-
-/** Opens a bare websocket to the realtime endpoint and reports the result or exact error. */
-private suspend fun probeWebSocket(): String {
-    val client = HttpClient(OkHttp) { install(WebSockets) }
-    return try {
-        var result = "no session"
-        withTimeout(10_000) {
-            client.webSocket(
-                urlString = "wss://nhkiigaccmglmhondghp.supabase.co/realtime/v1/websocket?apikey=$SUPABASE_ANON_KEY&vsn=1.0.0",
-            ) {
-                result = "open ok"
-            }
-        }
-        result
-    } catch (e: Exception) {
-        describeError(e)
-    } finally {
-        client.close()
     }
 }
