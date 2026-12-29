@@ -4,7 +4,20 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -141,7 +154,25 @@ data class Bubble(
     val replyTo: String? = null,
     val pending: Boolean = false,
     val failed: Boolean = false,
+    /** Unsent for everyone: shows the notice instead of text. */
+    val unsent: Boolean = false,
+    /** Forwarded copies show a "Forwarded" label above the text. */
+    val forwarded: Boolean = false,
 )
+
+private fun bubbleOf(m: MessageRow): Bubble {
+    val gone = m.unsent_at != null
+    return Bubble(
+        key = m.id,
+        serverId = m.id,
+        senderId = m.sender_id,
+        content = if (gone) "" else m.content,
+        createdAt = m.created_at,
+        replyTo = m.reply_to,
+        unsent = gone,
+        forwarded = m.is_forwarded,
+    )
+}
 
 /** Database id when confirmed, otherwise the local key. */
 private fun idOf(b: Bubble): String = b.serverId ?: b.key
@@ -150,12 +181,16 @@ private const val THIRTY_MIN_MS = 30L * 60 * 1000
 private const val TYPING_SEND_MS = 1800L
 private const val TYPING_SHOW_MS = 2600L
 private const val UNDO_MS = 5000
+private const val MENU_OUT_MS = 160L
+private const val UNSENT_TEXT = "This message was unsended."
 
 /** An unsend waiting out its undo window. [token] makes each request unique. */
 private data class PendingUnsend(
     val ids: List<String>,
     val everyone: Boolean,
     val token: Long = System.nanoTime(),
+    /** Original text by id, kept for Undo (unsend for everyone only). */
+    val contents: Map<String, String> = emptyMap(),
 )
 
 private sealed interface UnsendFlow {
@@ -182,16 +217,7 @@ private fun applyIncoming(list: MutableList<Bubble>, m: MessageRow) {
     if (idx >= 0) {
         list[idx] = list[idx].copy(serverId = m.id, createdAt = m.created_at, pending = false)
     } else {
-        list.add(
-            Bubble(
-                key = m.id,
-                serverId = m.id,
-                senderId = m.sender_id,
-                content = m.content,
-                createdAt = m.created_at,
-                replyTo = m.reply_to,
-            )
-        )
+        list.add(bubbleOf(m))
     }
 }
 
@@ -226,6 +252,10 @@ fun ChatScreen(
     var unsend by remember(conv.id) { mutableStateOf<UnsendFlow?>(null) }
     var pending by remember(conv.id) { mutableStateOf<PendingUnsend?>(null) }
     var forwardText by remember(conv.id) { mutableStateOf<String?>(null) }
+    // Undo bar wording: true when the pending unsend is for everyone.
+    var undoEveryone by remember(conv.id) { mutableStateOf(false) }
+    // The menu fades out before it unmounts.
+    var menuVisible by remember(conv.id) { mutableStateOf(false) }
 
     // Pins are mine only. Stars are mine only. Both are per user, across chats.
     val pinIds = remember(conv.id) { mutableStateListOf<String>() }
@@ -241,23 +271,67 @@ fun ChatScreen(
     val other = conv.other
     val otherName = displayName(other)
 
-    // Apply an unsend for good. Delete for everyone, or hide for me only.
+    // Hide-for-me commits when its undo window ends. Unsend for everyone is already applied.
     fun commitUnsend(p: PendingUnsend) {
+        if (p.everyone) return
         vm.viewModelScope.launch {
-            if (p.everyone) {
-                bubbles.removeAll { idOf(it) in p.ids }
-                runCatching { Repo.deleteMessages(p.ids) }
-            } else {
-                p.ids.forEach { if (it !in hiddenIds) hiddenIds.add(it) }
-                runCatching { Repo.hideMessages(me.id, p.ids) }
+            p.ids.forEach { if (it !in hiddenIds) hiddenIds.add(it) }
+            runCatching { Repo.hideMessages(me.id, p.ids) }
+        }
+    }
+
+    // Unsend for everyone takes effect at once for every user. The text stays in
+    // this screen so Undo can put it back.
+    fun startUnsend(p: PendingUnsend) {
+        pending?.let { commitUnsend(it) }
+        if (!p.everyone) {
+            pending = p
+            return
+        }
+        val texts = HashMap<String, String>()
+        for (i in bubbles.indices) {
+            val b = bubbles[i]
+            val id = idOf(b)
+            if (id in p.ids && !b.unsent && b.serverId != null) {
+                texts[id] = b.content
+                bubbles[i] = b.copy(content = "", unsent = true)
+            }
+        }
+        undoEveryone = true
+        pending = p.copy(contents = texts)
+        vm.viewModelScope.launch {
+            texts.keys.forEach { id ->
+                runCatching { Repo.unsendMessage(id) }.onFailure {
+                    Toast.makeText(context, "Could not unsend. Try again.", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
 
-    // A new unsend finishes the previous one right away.
-    fun startUnsend(p: PendingUnsend) {
-        pending?.let { commitUnsend(it) }
-        pending = p
+    // Undo: put the text back on screen at once, then write it back to the database.
+    fun undoPending() {
+        val p = pending ?: return
+        pending = null
+        if (!p.everyone) return
+        for (i in bubbles.indices) {
+            val b = bubbles[i]
+            val text = p.contents[idOf(b)] ?: continue
+            bubbles[i] = b.copy(content = text, unsent = false)
+        }
+        vm.viewModelScope.launch {
+            p.contents.forEach { (id, text) ->
+                runCatching { Repo.restoreMessage(id, text) }
+            }
+        }
+    }
+
+    // Close the context menu with a fade, then unmount it.
+    fun dismissMenu() {
+        menuVisible = false
+        vm.viewModelScope.launch {
+            delay(MENU_OUT_MS)
+            menu = null
+        }
     }
 
     // Leaving the chat finishes any unsend still waiting on its timer.
@@ -284,9 +358,7 @@ fun ChatScreen(
         val rows = runCatching { Repo.messages(conv.id) }.getOrDefault(emptyList())
         bubbles.clear()
         bubbles.addAll(
-            rows.filter { it.id !in hiddenIds }.map {
-                Bubble(it.id, it.id, it.sender_id, it.content, it.created_at, replyTo = it.reply_to)
-            }
+            rows.filter { it.id !in hiddenIds }.map { bubbleOf(it) }
         )
         pinIds.clear()
         pinIds.addAll(runCatching { Repo.pinnedIds() }.getOrDefault(emptyList()))
@@ -316,6 +388,9 @@ fun ChatScreen(
         val inserts = ch.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
             table = "messages"
         }
+        val updates = ch.postgresChangeFlow<PostgresAction.Update>(schema = "public") {
+            table = "messages"
+        }
         val deletes = ch.postgresChangeFlow<PostgresAction.Delete>(schema = "public") {
             table = "messages"
         }
@@ -327,6 +402,20 @@ fun ChatScreen(
                 val m = action.decodeRecord<MessageRow>()
                 // RLS limits the feed to my chats; keep only this conversation's rows.
                 if (m.conversation_id == conv.id && m.id !in hiddenIds) applyIncoming(bubbles, m)
+            }
+        }
+        launch {
+            updates.collect { action ->
+                val m = action.decodeRecord<MessageRow>()
+                val i = bubbles.indexOfFirst { it.serverId == m.id }
+                if (i >= 0) {
+                    val gone = m.unsent_at != null
+                    bubbles[i] = bubbles[i].copy(
+                        content = if (gone) "" else m.content,
+                        unsent = gone,
+                        forwarded = m.is_forwarded,
+                    )
+                }
             }
         }
         launch {
@@ -403,7 +492,9 @@ fun ChatScreen(
         vm.reload()
     }
 
-    val rev = bubbles.filter { idOf(it) !in hiddenIds && (pending?.ids?.contains(idOf(it)) != true) }.reversed()
+    // A pending "for me" unsend hides its bubbles; "for everyone" shows the notice instead.
+    val hidePending = pending?.takeIf { !it.everyone }
+    val rev = bubbles.filter { idOf(it) !in hiddenIds && (hidePending?.ids?.contains(idOf(it)) != true) }.reversed()
 
     // Scroll to a message in this chat and flash its ring. No-op if it is not loaded.
     fun jumpToMessage(id: String) {
@@ -430,7 +521,7 @@ fun ChatScreen(
 
     fun togglePin(b: Bubble) {
         val id = idOf(b)
-        menu = null
+        dismissMenu()
         val wasPinned = id in pinIds
         if (wasPinned) pinIds.remove(id) else pinIds.add(0, id)
         vm.viewModelScope.launch {
@@ -446,7 +537,7 @@ fun ChatScreen(
 
     fun toggleStar(b: Bubble) {
         val id = idOf(b)
-        menu = null
+        dismissMenu()
         val wasStarred = id in starIds
         if (wasStarred) starIds.remove(id) else starIds.add(0, id)
         vm.viewModelScope.launch {
@@ -467,15 +558,15 @@ fun ChatScreen(
         val mine = b.senderId == me.id
         val common = listOf(
             MenuItem("Reply", Icons.Filled.Reply, false, false) {
-                menu = null
+                dismissMenu()
                 replyTo = b
             },
             MenuItem("Copy", Icons.Filled.ContentCopy, false, false) {
-                menu = null
+                dismissMenu()
                 copyToClipboard(context, b.content)
             },
             MenuItem("Forward", Icons.Filled.Forward, false, false) {
-                menu = null
+                dismissMenu()
                 forwardText = b.content
             },
             MenuItem(if (id in pinIds) "Unpin" else "Pin", Icons.Filled.PushPin, false, false) {
@@ -485,7 +576,7 @@ fun ChatScreen(
                 toggleStar(b)
             },
             MenuItem("Select", Icons.Filled.CheckCircle, false, false) {
-                menu = null
+                dismissMenu()
                 selectMode = true
                 selected.clear()
                 selected.add(id)
@@ -493,13 +584,13 @@ fun ChatScreen(
         )
         return if (mine) {
             common + MenuItem("Unsend...", Icons.Filled.Delete, false, true) {
-                menu = null
+                dismissMenu()
                 unsend = UnsendFlow.Choose(listOf(id))
             }
         } else {
             common + listOf(
                 MenuItem("Report", Icons.Filled.Flag, false, false) {
-                    menu = null
+                    dismissMenu()
                     scope.launch {
                         val ok = runCatching { Repo.reportMessage(id) }.isSuccess
                         Toast.makeText(
@@ -510,7 +601,7 @@ fun ChatScreen(
                     }
                 },
                 MenuItem("Unsend for me", Icons.Filled.Delete, false, true) {
-                    menu = null
+                    dismissMenu()
                     startUnsend(PendingUnsend(listOf(id), everyone = false))
                 },
             )
@@ -545,6 +636,8 @@ fun ChatScreen(
                 val endGroup = next == null || next.senderId != b.senderId || nextGap
                 val quoted = b.replyTo?.let { rid -> rev.firstOrNull { idOf(it) == rid } }
                 var rect by remember(b.key) { mutableStateOf(Rect.Zero) }
+                val ringColor by animateColorAsState(if (isSelected) Blue else muted, label = "ring")
+                val fillColor by animateColorAsState(if (isSelected) Blue else Color.Transparent, label = "fill")
 
                 Column(Modifier.fillMaxWidth().padding(top = if (startGroup) 6.dp else 2.dp)) {
                     if (prev == null || prevGap) {
@@ -562,15 +655,20 @@ fun ChatScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (selectMode) {
+                        AnimatedVisibility(
+                            visible = selectMode,
+                            enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.6f),
+                            exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.6f),
+                        ) {
                             Box(
                                 Modifier
                                     .size(20.dp)
                                     .clip(CircleShape)
-                                    .background(if (isSelected) Blue else Color.Transparent)
-                                    .border(1.5.dp, if (isSelected) Blue else muted, CircleShape),
+                                    .background(fillColor)
+                                    .border(1.5.dp, ringColor, CircleShape),
                                 contentAlignment = Alignment.Center,
                             ) {
+                                // The circle's fill and ring animate; the check appears with it.
                                 if (isSelected) {
                                     Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(13.dp))
                                 }
@@ -580,26 +678,33 @@ fun ChatScreen(
                             Modifier.weight(1f),
                             horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
                         ) {
-                            // Quoted parent for a reply. A missing or unsent parent reads as unavailable.
+                            // Quoted parent for a reply, styled like desktop: blue bar, name, text.
+                            // Tap to jump to the message it replies to.
                             if (b.replyTo != null) {
-                                Column(
+                                Row(
                                     Modifier
                                         .widthIn(max = 260.dp)
                                         .padding(bottom = 3.dp)
+                                        .height(IntrinsicSize.Min)
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f))
-                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                        .then(if (quoted != null) Modifier.clickable { jumpToMessage(idOf(quoted)) } else Modifier),
                                 ) {
-                                    if (quoted == null) {
-                                        Text("Original message unavailable", fontSize = 12.sp, color = muted)
-                                    } else {
-                                        Text(
-                                            if (quoted.senderId == me.id) "You" else otherName,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Blue,
-                                        )
-                                        Text(quoted.content, fontSize = 12.sp, maxLines = 2, color = muted)
+                                    Box(Modifier.width(2.dp).fillMaxHeight().background(Blue))
+                                    Column(Modifier.padding(horizontal = 9.dp, vertical = 5.dp)) {
+                                        when {
+                                            quoted == null -> Text("Original message unavailable", fontSize = 12.sp, color = muted)
+                                            quoted.unsent -> Text(UNSENT_TEXT, fontSize = 12.sp, fontStyle = FontStyle.Italic, color = muted)
+                                            else -> {
+                                                Text(
+                                                    if (quoted.senderId == me.id) "You" else otherName,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Blue,
+                                                )
+                                                Text(quoted.content, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = muted)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -624,7 +729,7 @@ fun ChatScreen(
                                 .combinedClickable(
                                     onClick = {
                                         when {
-                                            selectMode -> if (b.serverId != null) {
+                                            selectMode -> if (b.serverId != null && !b.unsent) {
                                                 if (isSelected) selected.remove(id) else selected.add(id)
                                             }
                                             mine && b.failed -> send(b.content, b.key, b.replyTo)
@@ -632,18 +737,45 @@ fun ChatScreen(
                                         }
                                     },
                                     onLongClick = {
-                                        if (!selectMode && b.serverId != null) {
+                                        if (!selectMode && b.serverId != null && !b.unsent) {
                                             menu = MenuAnchor(b, rect)
                                         }
                                     },
                                 )
                                 .padding(horizontal = 14.dp, vertical = 8.dp)
                             Box(bubbleModifier) {
-                                Text(
-                                    b.content,
-                                    fontSize = 15.sp,
-                                    color = if (mine) Color.White else MaterialTheme.colorScheme.onSurface,
-                                )
+                                Column {
+                                    val meta = if (mine) Color.White.copy(alpha = 0.78f) else muted
+                                    if (b.forwarded && !b.unsent) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Filled.Forward, contentDescription = null, tint = meta, modifier = Modifier.size(11.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Forwarded", fontSize = 11.sp, fontStyle = FontStyle.Italic, color = meta)
+                                        }
+                                    }
+                                    // Text, then a footer with the star and time at the bottom right.
+                                    Row(verticalAlignment = Alignment.Bottom) {
+                                        Text(
+                                            if (b.unsent) UNSENT_TEXT else b.content,
+                                            fontSize = 15.sp,
+                                            fontStyle = if (b.unsent) FontStyle.Italic else FontStyle.Normal,
+                                            color = when {
+                                                b.unsent -> muted
+                                                mine -> Color.White
+                                                else -> MaterialTheme.colorScheme.onSurface
+                                            },
+                                            modifier = Modifier.weight(1f, fill = false),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (id in starIds) {
+                                                Icon(Icons.Filled.Star, contentDescription = "Starred", tint = meta, modifier = Modifier.size(11.dp))
+                                                Spacer(Modifier.width(3.dp))
+                                            }
+                                            Text(timeText(parseMs(b.createdAt)), fontSize = 11.sp, color = meta)
+                                        }
+                                    }
+                                }
                             }
                             if (b.failed) {
                                 Text(
@@ -719,7 +851,7 @@ fun ChatScreen(
         val pinnedHere = pinIds.filter { pid -> rev.any { idOf(it) == pid } }
         if (pinnedHere.isNotEmpty()) {
             val cur = pinnedHere[pinCursor % pinnedHere.size]
-            val curText = rev.firstOrNull { idOf(it) == cur }?.content.orEmpty()
+            val curText = rev.firstOrNull { idOf(it) == cur }?.let { if (it.unsent) UNSENT_TEXT else it.content }.orEmpty()
             Row(
                 Modifier
                     .align(Alignment.TopCenter)
@@ -766,16 +898,25 @@ fun ChatScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val p = pending
-            if (p != null) {
+            AnimatedVisibility(
+                visible = p != null,
+                enter = fadeIn(tween(180)) + expandVertically(tween(180)),
+                exit = fadeOut(tween(150)) + shrinkVertically(tween(150)),
+            ) {
                 UndoBar(
-                    label = if (p.everyone) "Unsent for everyone" else "Unsent for you",
+                    label = if (undoEveryone) "Unsent for everyone" else "Unsent for you",
                     progress = undoProgress.value,
                     dark = dark,
-                    onUndo = { pending = null },
+                    onUndo = { undoPending() },
                 )
             }
 
-            if (selectMode) {
+            AnimatedContent(
+                targetState = selectMode,
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                label = "bottom-bar",
+            ) { inSelect ->
+            if (inSelect) {
                 SelectBar(
                     count = selected.size,
                     dark = dark,
@@ -790,6 +931,11 @@ fun ChatScreen(
                     },
                 )
             } else {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                 val rt = replyTo
                 if (rt != null) {
                     Row(
@@ -909,18 +1055,26 @@ fun ChatScreen(
                         }
                     }
                 }
+                }
+            }
             }
         }
 
         // Long-press menu, anchored to the message.
         menu?.let { anchor ->
+            LaunchedEffect(anchor) { menuVisible = true }
             Popup(
                 popupPositionProvider = remember(anchor) {
                     AnchorPosition(anchor.rect, alignEnd = anchor.bubble.senderId == me.id)
                 },
-                onDismissRequest = { menu = null },
+                onDismissRequest = { dismissMenu() },
                 properties = PopupProperties(focusable = true),
             ) {
+                AnimatedVisibility(
+                    visible = menuVisible,
+                    enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.92f),
+                    exit = fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.92f),
+                ) {
                 Column(
                     Modifier
                         .width(230.dp)
@@ -951,6 +1105,7 @@ fun ChatScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }
@@ -1016,11 +1171,30 @@ fun ChatScreen(
                         Text("No other chats yet.", fontSize = 13.sp, color = muted)
                     }
                     targets.forEach { c ->
-                        SheetButton(displayName(c.other), danger = false, dark = dark) {
-                            vm.viewModelScope.launch {
-                                runCatching { Repo.sendMessage(c.id, me.id, content) }
-                            }
-                            close()
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(fieldFill)
+                                .clickable {
+                                    vm.viewModelScope.launch {
+                                        runCatching { Repo.sendMessage(c.id, me.id, content, forwarded = true) }
+                                    }
+                                    close()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Avatar(url = c.other.avatar_url, name = displayName(c.other), size = 36)
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                displayName(c.other),
+                                fontSize = 15.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                         Spacer(Modifier.height(8.dp))
                     }

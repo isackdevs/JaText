@@ -1,5 +1,8 @@
 package com.jmrc.jatext
 
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import com.jmrc.jatext.R
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +14,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,6 +85,13 @@ fun LoginScreen(dark: Boolean) {
                     contentColor = Ink,
                 ),
             ) {
+                // Google "G" to the left of the label, as on the website.
+                Image(
+                    painter = painterResource(R.drawable.ic_google),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(10.dp))
                 Text("Continue with Google", fontSize = 15.sp, fontWeight = FontWeight.Medium)
             }
             Spacer(Modifier.height(24.dp))

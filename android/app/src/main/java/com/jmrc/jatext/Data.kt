@@ -72,6 +72,9 @@ data class MessageRow(
     val content: String,
     val created_at: String,
     val reply_to: String? = null,
+    /** Set when the sender unsent the message for everyone; content is empty then. */
+    val unsent_at: String? = null,
+    val is_forwarded: Boolean = false,
 )
 
 @Serializable
@@ -96,6 +99,7 @@ data class StarInsert(val user_id: String, val message_id: String)
 data class StarredMessage(
     val id: String,
     val conversationId: String,
+    val senderId: String,
     val content: String,
     val createdAt: String,
     val starredAt: String,
@@ -162,6 +166,7 @@ data class NewMessage(
     val sender_id: String,
     val content: String,
     val reply_to: String? = null,
+    val is_forwarded: Boolean = false,
 )
 
 object Repo {
@@ -218,15 +223,23 @@ object Repo {
         senderId: String,
         content: String,
         replyTo: String? = null,
+        forwarded: Boolean = false,
     ): MessageRow =
         supabase.from("messages")
-            .insert(NewMessage(conversationId, senderId, content, replyTo)) { select() }
+            .insert(NewMessage(conversationId, senderId, content, replyTo, forwarded)) { select() }
             .decodeSingle<MessageRow>()
 
-    /** Unsend for everyone. The database only lets the sender delete their own rows. */
-    suspend fun deleteMessages(ids: List<String>) {
-        if (ids.isEmpty()) return
-        supabase.from("messages").delete { filter { isIn("id", ids) } }
+    /** Unsend for everyone: the row stays, its content is cleared, and every user sees the notice. */
+    suspend fun unsendMessage(id: String) {
+        supabase.postgrest.rpc("unsend_message", buildJsonObject { put("p_message", id) })
+    }
+
+    /** Undo an unsend within the database's 60-second window; [content] is the original text. */
+    suspend fun restoreMessage(id: String, content: String) {
+        supabase.postgrest.rpc("restore_message", buildJsonObject {
+            put("p_message", id)
+            put("p_content", content)
+        })
     }
 
     /** Ids I have unsent just for me. */
@@ -291,10 +304,13 @@ object Repo {
             .decodeList<HiddenRow>().map { it.message_id }.toSet()
         return stars.mapNotNull { s ->
             val m = messages[s.message_id] ?: return@mapNotNull null
-            if (s.message_id in hidden || m.conversation_id == null) return@mapNotNull null
+            if (s.message_id in hidden || m.conversation_id == null || m.unsent_at != null) {
+                return@mapNotNull null
+            }
             StarredMessage(
                 id = m.id,
                 conversationId = m.conversation_id,
+                senderId = m.sender_id,
                 content = m.content,
                 createdAt = m.created_at,
                 starredAt = s.created_at.orEmpty(),

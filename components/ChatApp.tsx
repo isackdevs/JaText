@@ -8,6 +8,8 @@ import Sidebar from "@/components/Sidebar";
 import ChatWindow from "@/components/ChatWindow";
 import type { ChatMessage, Conversation, Profile, UserInfo } from "@/types";
 
+const UNSENT_PREVIEW = "This message was unsended.";
+
 const PROFILE_COLS =
   "id, full_name, email, avatar_url, username, bio, pronouns, banner_url";
 
@@ -103,7 +105,7 @@ export default function ChatApp() {
             .in("id", convIds),
           supabase
             .from("messages")
-            .select("conversation_id, sender_id, content, created_at")
+            .select("conversation_id, sender_id, content, created_at, unsent_at")
             .in("conversation_id", convIds)
             .order("created_at", { ascending: false })
             .limit(500),
@@ -134,7 +136,7 @@ export default function ChatApp() {
           if (!lastMap.has(m.conversation_id)) {
             lastMap.set(m.conversation_id, {
               sender_id: m.sender_id,
-              content: m.content,
+              content: m.unsent_at ? UNSENT_PREVIEW : m.content,
               created_at: m.created_at,
             });
           }
@@ -214,6 +216,32 @@ export default function ChatApp() {
     return () => document.removeEventListener("visibilitychange", onVis);
   }, [loadAll]);
 
+  // Unsending the newest message updates its preview on both sides.
+  useEffect(() => {
+    const channel = supabase
+      .channel("sidebar-unsends")
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "messages" },
+        (payload) => {
+          const m = payload.new as { conversation_id: string; created_at: string; unsent_at: string | null };
+          if (!m.unsent_at) return;
+          setConversations((prev) =>
+            prev.map((c) =>
+              c.id === m.conversation_id &&
+              c.lastMessage?.created_at === m.created_at
+                ? { ...c, lastMessage: { ...c.lastMessage, content: UNSENT_PREVIEW } }
+                : c
+            )
+          );
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [supabase]);
+
   // Sidebar previews stay live: any new message updates the row and re-sorts.
   useEffect(() => {
     const channel = supabase
@@ -231,7 +259,7 @@ export default function ChatApp() {
                     last_message_at: m.created_at,
                     lastMessage: {
                       sender_id: m.sender_id,
-                      content: m.content,
+                      content: m.unsent_at ? UNSENT_PREVIEW : m.content,
                       created_at: m.created_at,
                     },
                   }

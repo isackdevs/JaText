@@ -733,3 +733,50 @@ grant execute on function public.is_sanctioned(uuid) to authenticated;
 grant execute on function public.report_message(uuid) to authenticated;
 grant execute on function public.moderate_report(uuid, boolean, text, int, text) to authenticated;
 grant execute on function public.send_announcement(text, text) to authenticated;
+
+-- Unsend for everyone (instant, with undo), forwarded label ---------------
+-- An unsent message keeps its row but loses its content; the sender's client
+-- holds the text for the undo window. Undo restores it within 60 seconds.
+alter table public.messages add column if not exists unsent_at timestamptz;
+alter table public.messages add column if not exists is_forwarded boolean not null default false;
+
+create or replace function public.unsend_message(p_message uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_me uuid := auth.uid();
+begin
+  if v_me is null then raise exception 'Sign in first'; end if;
+  update public.messages
+     set content = '', unsent_at = now()
+   where id = p_message and sender_id = v_me and unsent_at is null;
+  if not found then raise exception 'That message is no longer available'; end if;
+end;
+$$;
+
+create or replace function public.restore_message(p_message uuid, p_content text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_me uuid := auth.uid();
+begin
+  if v_me is null then raise exception 'Sign in first'; end if;
+  if p_content is null or length(p_content) = 0 then raise exception 'Nothing to restore'; end if;
+  update public.messages
+     set content = p_content, unsent_at = null
+   where id = p_message and sender_id = v_me
+     and unsent_at is not null and unsent_at > now() - interval '60 seconds';
+  if not found then raise exception 'Undo is no longer available'; end if;
+end;
+$$;
+
+revoke all on function public.unsend_message(uuid) from public, anon;
+revoke all on function public.restore_message(uuid, text) from public, anon;
+grant execute on function public.unsend_message(uuid) to authenticated;
+grant execute on function public.restore_message(uuid, text) to authenticated;

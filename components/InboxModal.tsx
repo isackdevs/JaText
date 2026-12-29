@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Megaphone, Trash2 } from "lucide-react";
+import { ChevronDown, Megaphone, Trash2 } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import GlassModal from "@/components/GlassModal";
+import Expandable from "@/components/Expandable";
 import { dayLabel, timeShort } from "@/utils/format";
 
 interface InboxItem {
@@ -28,6 +29,8 @@ export default function InboxModal({
 }) {
   const supabase = useMemo(() => createClient(), []);
   const [items, setItems] = useState<InboxItem[] | null>(null);
+  // One item open at a time; tapping the open one closes it.
+  const [openKey, setOpenKey] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -103,40 +106,62 @@ export default function InboxModal({
           </div>
         )}
         <div className="flex flex-col gap-2">
-          {items?.map((it) => (
-            <div
-              key={it.key}
-              className="flex items-start gap-3 rounded-2xl border border-black/5 bg-white/70 px-3.5 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.04)] dark:border-white/10 dark:bg-white/5"
-            >
-              <div className="min-w-0 flex-1">
-                {it.kind === "announcement" && (
-                  <div className="mb-1 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-[#007AFF]">
-                    <Megaphone size={11} />
-                    Announcement
-                  </div>
-                )}
-                <div className="text-[14px] font-medium text-[#1D1D1F] dark:text-white">
-                  {it.title}
-                </div>
-                {it.body && (
-                  <div className="mt-1 whitespace-pre-wrap break-words text-[13px] text-black/65 dark:text-white/65">
-                    {it.body}
-                  </div>
-                )}
-                <div className="mt-1.5 text-[11px] text-black/40 dark:text-white/40">
-                  {dayLabel(it.created_at)} {timeShort(it.created_at)}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => void remove(it)}
-                title="Delete"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/5 text-black/55 transition-transform hover:scale-105 active:scale-90 dark:bg-white/10 dark:text-white/60"
+          {items?.map((it) => {
+            const expanded = openKey === it.key;
+            return (
+              <div
+                key={it.key}
+                className="overflow-hidden rounded-2xl border border-black/5 bg-white/70 shadow-[0_2px_10px_rgba(0,0,0,0.04)] dark:border-white/10 dark:bg-white/5"
               >
-                <Trash2 size={14} />
-              </button>
-            </div>
-          ))}
+                <button
+                  type="button"
+                  onClick={() => setOpenKey((cur) => (cur === it.key ? null : it.key))}
+                  aria-expanded={expanded}
+                  className="flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors duration-150 active:bg-black/5 dark:active:bg-white/10"
+                >
+                  <div className="min-w-0 flex-1">
+                    {it.kind === "announcement" && (
+                      <div className="mb-0.5 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-[#007AFF]">
+                        <Megaphone size={10} />
+                        Announcement
+                      </div>
+                    )}
+                    <div className="truncate text-[14px] font-medium text-[#1D1D1F] dark:text-white">
+                      {it.title}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-black/40 dark:text-white/40">
+                      {dayLabel(it.created_at)} {timeShort(it.created_at)}
+                    </div>
+                  </div>
+                  <ChevronDown
+                    size={16}
+                    className={`shrink-0 text-black/40 transition-transform duration-200 dark:text-white/40 ${
+                      expanded ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+                <Expandable open={expanded}>
+                  <div className="px-3.5 pb-3.5">
+                    {it.body && (
+                      <div className="whitespace-pre-wrap break-words text-[13px] text-black/65 dark:text-white/65">
+                        {it.body}
+                      </div>
+                    )}
+                    <div className="mt-2.5 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => void remove(it)}
+                        className="flex items-center gap-1.5 rounded-full bg-black/5 px-3 py-1.5 text-[12px] font-medium text-black/60 transition-transform active:scale-95 dark:bg-white/10 dark:text-white/60"
+                      >
+                        <Trash2 size={13} />
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                </Expandable>
+              </div>
+            );
+          })}
         </div>
       </div>
     </GlassModal>

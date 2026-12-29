@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import GlassModal from "@/components/GlassModal";
+import Expandable from "@/components/Expandable";
 import { dayLabel, timeShort } from "@/utils/format";
 
 type Sanction = "none" | "timeout" | "ban";
@@ -37,6 +39,8 @@ export default function ReportsModal({ onClose }: { onClose: () => void }) {
   const supabase = useMemo(() => createClient(), []);
   const [reports, setReports] = useState<ReportRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // One report open at a time; tapping the open one closes it.
+  const [openId, setOpenId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const { data, error } = await supabase
@@ -74,7 +78,13 @@ export default function ReportsModal({ onClose }: { onClose: () => void }) {
         )}
         <div className="flex flex-col gap-3">
           {reports?.map((r) => (
-            <ReportCard key={r.id} report={r} onApplied={() => void load()} />
+            <ReportCard
+              key={r.id}
+              report={r}
+              expanded={openId === r.id}
+              onToggle={() => setOpenId((cur) => (cur === r.id ? null : r.id))}
+              onApplied={() => void load()}
+            />
           ))}
         </div>
       </div>
@@ -82,7 +92,17 @@ export default function ReportsModal({ onClose }: { onClose: () => void }) {
   );
 }
 
-function ReportCard({ report, onApplied }: { report: ReportRow; onApplied: () => void }) {
+function ReportCard({
+  report,
+  expanded,
+  onToggle,
+  onApplied,
+}: {
+  report: ReportRow;
+  expanded: boolean;
+  onToggle: () => void;
+  onApplied: () => void;
+}) {
   const supabase = useMemo(() => createClient(), []);
   const [takedown, setTakedown] = useState(true);
   const [sanction, setSanction] = useState<Sanction>("none");
@@ -116,7 +136,29 @@ function ReportCard({ report, onApplied }: { report: ReportRow; onApplied: () =>
   };
 
   return (
-    <div className="rounded-2xl border border-black/5 bg-white/70 p-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.04)] dark:border-white/10 dark:bg-white/5">
+    <div className="overflow-hidden rounded-2xl border border-black/5 bg-white/70 shadow-[0_2px_10px_rgba(0,0,0,0.04)] dark:border-white/10 dark:bg-white/5">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={expanded}
+        className="flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors duration-150 active:bg-black/5 dark:active:bg-white/10"
+      >
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[12px] text-black/50 dark:text-white/50">
+            Reported by{" "}
+            <span className="font-semibold text-[#1D1D1F] dark:text-white">{who(report.reporter)}</span>
+          </div>
+          <div className="mt-0.5 truncate text-[14px] text-[#1D1D1F] dark:text-white">{report.content}</div>
+        </div>
+        <ChevronDown
+          size={16}
+          className={`shrink-0 text-black/40 transition-transform duration-200 dark:text-white/40 ${
+            expanded ? "rotate-180" : ""
+          }`}
+        />
+      </button>
+      <Expandable open={expanded}>
+      <div className="px-3.5 pb-3.5">
       <div className="flex items-center justify-between gap-2 text-[12px] text-black/50 dark:text-white/50">
         <span className="truncate">
           Reported by <span className="font-semibold text-[#1D1D1F] dark:text-white">{who(report.reporter)}</span>
@@ -187,6 +229,8 @@ function ReportCard({ report, onApplied }: { report: ReportRow; onApplied: () =>
           Resolved{report.resolution ? `: ${report.resolution}` : ""}
         </div>
       )}
+      </div>
+      </Expandable>
     </div>
   );
 }
