@@ -44,6 +44,10 @@ export interface ChatMessage {
   conversation_id?: string;
   /** Message this one replies to (database id). */
   reply_to?: string | null;
+  /** Set when the sender unsent the message for everyone. */
+  unsent_at?: string | null;
+  /** Forwarded copies show a "Forwarded" label. */
+  is_forwarded?: boolean;
   pending?: boolean;
   failed?: boolean;
 }

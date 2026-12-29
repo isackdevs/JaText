@@ -37,12 +37,19 @@ const TYPING_INTERVAL_MS = 1800;
 const TYPING_VISIBLE_MS = 2600;
 const UNDO_MS = 5000;
 const LONG_PRESS_MS = 450;
-const MSG_COLS = "id, sender_id, content, created_at, reply_to";
+const MENU_OUT_MS = 160;
+const MSG_COLS = "id, sender_id, content, created_at, reply_to, unsent_at, is_forwarded";
+const UNSENT_TEXT = "This message was unsended.";
 
 /** Database id of a message (optimistic copies keep the real id in real_id). */
 const dbId = (m: ChatMessage) => m.real_id ?? m.id;
 
-type Pending = { ids: string[]; mode: "everyone" | "me" };
+type Pending = {
+  ids: string[];
+  mode: "everyone" | "me";
+  /** Original text for "everyone", so undo can restore it. */
+  contents: Record<string, string>;
+};
 type MenuState = { msg: ChatMessage; x: number; y: number };
 type UnsendFlow =
   | { ids: string[]; step: "choose"; scope: "menu" }
@@ -125,6 +132,10 @@ export default function ChatWindow({
   const pendingRef = useRef<Pending | null>(null);
   const undoTimer = useRef<number | null>(null);
   const touchTimer = useRef<number | null>(null);
+  const menuTimer = useRef<number | null>(null);
+  const [menuLeaving, setMenuLeaving] = useState(false);
+  // Message under a finger during a long press (drives the press animation).
+  const [pressId, setPressId] = useState<string | null>(null);
 
   // Load history once per conversation, then stream new messages live.
   useEffect(() => {
@@ -214,6 +225,31 @@ export default function ChatWindow({
           );
         }
       )
+      // Unsends and restores arrive as updates; apply the new content and flag.
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "messages",
+          filter: `conversation_id=eq.${conversation.id}`,
+        },
+        (payload) => {
+          const m = payload.new as ChatMessage;
+          setMessages((prev) =>
+            prev.map((x) =>
+              x.id === m.id || x.real_id === m.id
+                ? {
+                    ...x,
+                    content: m.content,
+                    unsent_at: m.unsent_at ?? null,
+                    is_forwarded: m.is_forwarded ?? x.is_forwarded,
+                  }
+                : x
+            )
+          );
+        }
+      )
       // Typing indicator over realtime broadcast: no database writes.
       .on("broadcast", { event: "typing" }, ({ payload }) => {
         const p = payload as { user_id?: string };
@@ -288,17 +324,28 @@ export default function ChatWindow({
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages, loaded, otherTyping]);
 
+  // Close the context menu with an exit animation, then unmount it.
+  const closeMenu = useCallback(() => {
+    setMenuLeaving(true);
+    if (menuTimer.current) window.clearTimeout(menuTimer.current);
+    menuTimer.current = window.setTimeout(() => {
+      setMenu(null);
+      setMenuLeaving(false);
+      menuTimer.current = null;
+    }, MENU_OUT_MS);
+  }, []);
+
   // Escape closes the menu and any sheet.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      setMenu(null);
+      closeMenu();
       setUnsend(null);
       setForwardText(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [closeMenu]);
 
   const jumpToMessage = useCallback((id: string) => {
     const el = document.getElementById(`msg-${id}`);
@@ -323,7 +370,7 @@ export default function ChatWindow({
   const togglePin = async (m: ChatMessage) => {
     const id = dbId(m);
     const isPinned = pins.some((p) => p.message_id === id);
-    setMenu(null);
+    closeMenu();
     if (isPinned) {
       setPins((prev) => prev.filter((p) => p.message_id !== id));
       const { error } = await supabase
@@ -350,7 +397,7 @@ export default function ChatWindow({
   const toggleStar = async (m: ChatMessage) => {
     const id = dbId(m);
     const isStarred = starredIds.has(id);
-    setMenu(null);
+    closeMenu();
     setStarredIds((prev) => {
       const next = new Set(prev);
       if (isStarred) next.delete(id);
@@ -378,65 +425,111 @@ export default function ChatWindow({
     }
   };
 
-  // Commit a pending unsend: delete for everyone, or hide for me.
-  const commitPending = useCallback(async () => {
+  // Hide-for-me waits out the undo window, then commits to the database.
+  const commitHide = useCallback(async () => {
     const p = pendingRef.current;
-    if (!p) return;
+    if (!p || p.mode !== "me") return;
     pendingRef.current = null;
     if (undoTimer.current) {
       window.clearTimeout(undoTimer.current);
       undoTimer.current = null;
     }
     setPending(null);
-
-    if (p.mode === "everyone") {
-      const { error } = await supabase
-        .from("messages")
-        .delete()
-        .in("id", p.ids)
-        .eq("sender_id", user.id);
-      if (error) console.error("Unsend failed:", error.message);
-      setMessages((prev) =>
-        prev.filter((m) => !p.ids.includes(dbId(m)))
-      );
-    } else {
-      const rows = p.ids.map((message_id) => ({
-        user_id: user.id,
-        message_id,
-      }));
-      const { error } = await supabase
-        .from("message_hides")
-        .upsert(rows, { onConflict: "user_id,message_id", ignoreDuplicates: true });
-      if (error) console.error("Hide failed:", error.message);
-      setHidden((prev) => new Set([...prev, ...p.ids]));
-    }
+    const rows = p.ids.map((message_id) => ({
+      user_id: user.id,
+      message_id,
+    }));
+    const { error } = await supabase
+      .from("message_hides")
+      .upsert(rows, { onConflict: "user_id,message_id", ignoreDuplicates: true });
+    if (error) console.error("Hide failed:", error.message);
+    setHidden((prev) => new Set([...prev, ...p.ids]));
   }, [supabase, user.id]);
 
-  // Start the 5-second undo window for an unsend.
+  // Unsend for everyone takes effect at once for every user. The text stays
+  // in this tab so Undo can put it back.
   const scheduleUnsend = useCallback(
     (ids: string[], mode: "everyone" | "me") => {
-      if (pendingRef.current) void commitPending();
-      const p: Pending = { ids, mode };
+      if (pendingRef.current?.mode === "me") void commitHide();
+      else if (undoTimer.current) {
+        window.clearTimeout(undoTimer.current);
+        undoTimer.current = null;
+      }
+      pendingRef.current = null;
+
+      const contents: Record<string, string> = {};
+      const nowIso = new Date().toISOString();
+      if (mode === "everyone") {
+        setMessages((prev) =>
+          prev.map((m) => {
+            const id = dbId(m);
+            if (!ids.includes(id)) return m;
+            contents[id] = m.content;
+            return { ...m, content: "", unsent_at: nowIso };
+          })
+        );
+        ids.forEach((id) => {
+          supabase
+            .rpc("unsend_message", { p_message: id })
+            .then(({ error }) => {
+              if (error) {
+                console.error("Unsend failed:", error.message);
+                setNotice("Could not unsend. Try again.");
+              }
+            });
+        });
+      }
+
+      const p: Pending = { ids, mode, contents };
       pendingRef.current = p;
       setPending(p);
-      undoTimer.current = window.setTimeout(() => void commitPending(), UNDO_MS);
+      undoTimer.current = window.setTimeout(() => {
+        // Hide-for-me commits now; unsend-for-everyone is already done.
+        if (pendingRef.current?.mode === "me") void commitHide();
+        else {
+          pendingRef.current = null;
+          setPending(null);
+        }
+        undoTimer.current = null;
+      }, UNDO_MS);
     },
-    [commitPending]
+    [commitHide, supabase]
   );
 
   const undoUnsend = () => {
+    const p = pendingRef.current;
     if (undoTimer.current) window.clearTimeout(undoTimer.current);
     undoTimer.current = null;
     pendingRef.current = null;
     setPending(null);
+    if (!p || p.mode !== "everyone") return;
+    // Restore locally at once, then write the text back.
+    setMessages((prev) =>
+      prev.map((m) => {
+        const id = dbId(m);
+        if (!p.ids.includes(id) || !(id in p.contents)) return m;
+        return { ...m, content: p.contents[id], unsent_at: null };
+      })
+    );
+    p.ids.forEach((id) => {
+      if (!(id in p.contents)) return;
+      supabase
+        .rpc("restore_message", { p_message: id, p_content: p.contents[id] })
+        .then(({ error }) => {
+          if (error) {
+            console.error("Undo failed:", error.message);
+            setNotice("Undo is no longer available.");
+          }
+        });
+    });
   };
 
-  // Leaving the chat finishes any unsend still waiting on its timer.
+  // Leaving the chat finishes a pending hide-for-me.
   useEffect(() => {
     return () => {
-      void commitPending();
+      void commitHide();
     };
-  }, [commitPending]);
+  }, [commitHide]);
 
   const send = useCallback(
     async (contentOverride?: string, replyOverride?: string | null) => {
@@ -521,7 +614,12 @@ export default function ChatWindow({
   const forwardTo = async (convId: string, content: string) => {
     const { error } = await supabase
       .from("messages")
-      .insert({ conversation_id: convId, sender_id: user.id, content });
+      .insert({
+        conversation_id: convId,
+        sender_id: user.id,
+        content,
+        is_forwarded: true,
+      });
     if (error) console.error("Forward failed:", error.message);
   };
 
@@ -573,22 +671,30 @@ export default function ChatWindow({
   // Messages shown in the list: not unsent-for-me, not waiting on undo.
   const visible = messages.filter((m) => {
     const id = dbId(m);
-    return !hidden.has(id) && !(pending && pending.ids.includes(id));
+    return (
+      !hidden.has(id) &&
+      !(pending && pending.mode === "me" && pending.ids.includes(id))
+    );
   });
   const visibleIds = new Set(visible.map(dbId));
   const byId = new Map(messages.map((m) => [dbId(m), m]));
   const pinned = pins.filter((p) => visibleIds.has(p.message_id));
   const pinCur = pinned.length > 0 ? pinned[pinIndex % pinned.length] : null;
-  const pinContent = pinCur ? byId.get(pinCur.message_id)?.content ?? "" : "";
+  const pinMsg = pinCur ? byId.get(pinCur.message_id) : undefined;
+  const pinContent = pinMsg?.unsent_at ? UNSENT_TEXT : pinMsg?.content ?? "";
 
   const openMenu = (m: ChatMessage, x: number, y: number) => {
-    if (m.pending || m.failed || selectMode) return;
+    if (m.pending || m.failed || m.unsent_at || selectMode) return;
+    if (menuTimer.current) window.clearTimeout(menuTimer.current);
+    menuTimer.current = null;
+    setMenuLeaving(false);
     setMenu({ msg: m, x, y });
   };
 
   const cancelTouch = () => {
     if (touchTimer.current) window.clearTimeout(touchTimer.current);
     touchTimer.current = null;
+    setPressId(null);
   };
 
   const toggleSelect = (m: ChatMessage) => {
@@ -602,7 +708,7 @@ export default function ChatWindow({
   };
 
   const startSelect = (m: ChatMessage) => {
-    setMenu(null);
+    closeMenu();
     setSelectMode(true);
     setSelected(new Set([dbId(m)]));
   };
@@ -644,16 +750,16 @@ export default function ChatWindow({
 
     const common = [
       item("Reply", <Reply key="r" size={16} />, () => {
-        setMenu(null);
+        closeMenu();
         setReplyTo(m);
         taRef.current?.focus();
       }),
       item("Copy", <Copy key="c" size={16} />, () => {
-        setMenu(null);
+        closeMenu();
         void navigator.clipboard?.writeText(m.content);
       }),
       item("Forward", <Forward key="f" size={16} />, () => {
-        setMenu(null);
+        closeMenu();
         setForwardText(m.content);
       }),
       item(
@@ -676,7 +782,7 @@ export default function ChatWindow({
           "Unsend...",
           <Trash2 key="u" size={16} />,
           () => {
-            setMenu(null);
+            closeMenu();
             setUnsend({ ids: [dbId(m)], step: "choose", scope: "menu" });
           },
           true
@@ -686,14 +792,14 @@ export default function ChatWindow({
     return [
       ...common,
       item("Report", <Flag key="rp" size={16} />, () => {
-        setMenu(null);
+        closeMenu();
         void reportMessage(m);
       }),
       item(
         "Unsend for me",
         <Trash2 key="ufm" size={16} />,
         () => {
-          setMenu(null);
+          closeMenu();
           scheduleUnsend([dbId(m)], "me");
         },
         true
@@ -867,14 +973,14 @@ export default function ChatWindow({
                 </div>
               )}
               <div
-                onClick={selectMode && !m.pending ? () => toggleSelect(m) : undefined}
+                onClick={selectMode && !m.pending && !m.unsent_at ? () => toggleSelect(m) : undefined}
                 className={`flex items-center gap-2 ${
                   mine ? "justify-end" : "justify-start"
                 } ${startGroup ? "mt-1" : "mt-0.5"}`}
               >
                 {selectMode && (
                   <span
-                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
+                    className={`flex h-5 w-5 shrink-0 animate-[jatext-pop-in_0.18s_ease-out] items-center justify-center rounded-full border transition-colors duration-150 ${
                       isSelected
                         ? "border-[#007AFF] bg-[#007AFF] text-white"
                         : "border-black/25 dark:border-white/30"
@@ -886,14 +992,21 @@ export default function ChatWindow({
                 <div className="max-w-[75%] md:max-w-[65%]">
                   {m.reply_to && (
                     <div
-                      className={`mb-1 rounded-xl border-l-2 px-2.5 py-1 text-[12px] leading-snug ${
+                      onClick={
+                        quoted && !quoteGone
+                          ? () => jumpToMessage(dbId(quoted))
+                          : undefined
+                      }
+                      className={`mb-1 rounded-xl border-l-2 px-2.5 py-1 text-[12px] leading-snug transition-colors ${
                         mine
                           ? "ml-auto border-white/70 bg-black/10 text-black/60 dark:bg-white/15 dark:text-white/80"
                           : "border-[#007AFF] bg-black/5 text-black/60 dark:bg-white/10 dark:text-white/70"
-                      }`}
+                      } ${quoted && !quoteGone ? "cursor-pointer active:opacity-70" : ""}`}
                     >
                       {quoteGone || !quoted ? (
                         <div className="italic">Original message unavailable</div>
+                      ) : quoted.unsent_at ? (
+                        <div className="italic">{UNSENT_TEXT}</div>
                       ) : (
                         <>
                           <div className="font-semibold">
@@ -908,19 +1021,21 @@ export default function ChatWindow({
                   )}
                   <div
                     onContextMenu={(e) => {
+                      if (m.unsent_at) return;
                       e.preventDefault();
                       openMenu(m, e.clientX, e.clientY);
                     }}
                     onTouchStart={(e) => {
-                      if (selectMode || m.pending) return;
+                      if (selectMode || m.pending || m.unsent_at) return;
                       const t = e.touches[0];
                       const x = t.clientX;
                       const y = t.clientY;
                       cancelTouch();
-                      touchTimer.current = window.setTimeout(
-                        () => openMenu(m, x, y),
-                        LONG_PRESS_MS
-                      );
+                      setPressId(id);
+                      touchTimer.current = window.setTimeout(() => {
+                        setPressId(null);
+                        openMenu(m, x, y);
+                      }, LONG_PRESS_MS);
                     }}
                     onTouchMove={cancelTouch}
                     onTouchEnd={cancelTouch}
@@ -928,15 +1043,32 @@ export default function ChatWindow({
                     onClick={
                       mine && m.failed ? () => retry(m) : undefined
                     }
-                    className={`select-none whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[15px] leading-snug [-webkit-touch-callout:none] ${
+                    className={`select-none whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[15px] leading-snug transition-transform duration-150 [-webkit-touch-callout:none] ${
                       mine
                         ? `bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.30)] ${endGroup ? "rounded-br-sm" : ""}`
                         : `border border-black/5 bg-white/85 text-[#1D1D1F] shadow-[0_2px_10px_rgba(0,0,0,0.05)] backdrop-blur-md dark:border-white/10 dark:bg-white/10 dark:text-white ${endGroup ? "rounded-bl-sm" : ""}`
                     } ${m.pending && !m.failed ? "opacity-70" : ""} ${
                       m.failed ? "cursor-pointer ring-1 ring-red-400" : ""
-                    } ${isSelected || flashId === id ? "ring-2 ring-[#007AFF]" : ""}`}
+                    } ${pressId === id ? "scale-[0.97]" : ""} ${
+                      isSelected || flashId === id ? "ring-2 ring-[#007AFF]" : ""
+                    }`}
                   >
-                    {m.content}
+                    {m.is_forwarded && !m.unsent_at && (
+                      <div className="mb-0.5 flex items-center gap-1 text-[11px] italic opacity-70">
+                        <Forward size={11} />
+                        Forwarded
+                      </div>
+                    )}
+                    {m.unsent_at ? (
+                      <span className="italic opacity-70">{UNSENT_TEXT}</span>
+                    ) : (
+                      m.content
+                    )}
+                    {/* Footer: star and time sit in their own space at the bottom right. */}
+                    <span className="float-right ml-3 mt-1 flex translate-y-px items-center gap-1 text-[11px] leading-none opacity-60">
+                      {starredIds.has(id) && <Star size={11} fill="currentColor" />}
+                      {timeShort(m.created_at)}
+                    </span>
                   </div>
                   {m.failed && (
                     <div className="mt-0.5 text-right text-[11px] font-medium text-red-500">
@@ -1086,10 +1218,10 @@ export default function ChatWindow({
       {menu && (
         <div
           className="fixed inset-0 z-50"
-          onClick={() => setMenu(null)}
+          onClick={closeMenu}
           onContextMenu={(e) => {
             e.preventDefault();
-            setMenu(null);
+            closeMenu();
           }}
         >
           {(() => {
@@ -1099,7 +1231,11 @@ export default function ChatWindow({
               <div
                 onClick={(e) => e.stopPropagation()}
                 style={{ left: pos.left, top: pos.top }}
-                className="fixed w-56 animate-[jatext-pop-in_0.18s_ease-out] overflow-hidden rounded-2xl border border-black/5 bg-white/92 py-1 shadow-[0_18px_50px_rgba(0,0,0,0.22)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1c1f24]/95"
+                className={`fixed w-56 overflow-hidden rounded-2xl border border-black/5 bg-white/92 py-1 shadow-[0_18px_50px_rgba(0,0,0,0.22)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1c1f24]/95 ${
+                  menuLeaving
+                    ? "animate-[jatext-fade-out_0.16s_ease-in_forwards]"
+                    : "animate-[jatext-pop-in_0.18s_ease-out]"
+                }`}
               >
                 {items.map((it) => (
                   <button
@@ -1203,14 +1339,15 @@ export default function ChatWindow({
                 <button
                   key={c.id}
                   type="button"
-                  className={btnPlain}
+                  className={`${btnPlain} flex items-center gap-3 px-3.5 text-left`}
                   onClick={() => {
                     const content = forwardText;
                     setForwardText(null);
                     void forwardTo(c.id, content);
                   }}
                 >
-                  {nameOf(c.other)}
+                  <Avatar src={c.other.avatar_url} name={nameOf(c.other)} size={36} />
+                  <span className="min-w-0 truncate">{nameOf(c.other)}</span>
                 </button>
               ))}
             {conversations.filter((c) => c.id !== conversation.id).length ===
@@ -1251,14 +1388,29 @@ function Sheet({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const [leaving, setLeaving] = useState(false);
+  // Play the exit animation, then let the parent unmount the sheet.
+  const leave = () => {
+    if (leaving) return;
+    setLeaving(true);
+    window.setTimeout(onClose, 160);
+  };
   return (
     <div
-      className="fixed inset-0 z-50 flex animate-[jatext-fade-in_0.15s_ease-out] items-center justify-center bg-black/25 px-4"
-      onClick={onClose}
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/25 px-4 ${
+        leaving
+          ? "animate-[jatext-fade-out_0.16s_ease-in_forwards]"
+          : "animate-[jatext-fade-in_0.15s_ease-out]"
+      }`}
+      onClick={leave}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm animate-[jatext-modal-in_0.22s_cubic-bezier(0.22,1,0.36,1)] rounded-3xl border border-white/60 bg-white/92 p-5 shadow-[0_20px_60px_rgba(0,0,0,0.25)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1c1f24]/95"
+        className={`w-full max-w-sm rounded-3xl border border-white/60 bg-white/92 p-5 shadow-[0_20px_60px_rgba(0,0,0,0.25)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1c1f24]/95 ${
+          leaving
+            ? "animate-[jatext-modal-out_0.16s_ease-in_forwards]"
+            : "animate-[jatext-modal-in_0.22s_cubic-bezier(0.22,1,0.36,1)]"
+        }`}
       >
         <div className="text-center text-[16px] font-semibold text-[#1D1D1F] dark:text-white">
           {title}

@@ -12,9 +12,8 @@ export interface StarredItem {
 type Supabase = ReturnType<typeof createClient>;
 
 /**
- * My starred messages, newest star first. A message that was unsent for everyone
- * is gone from the database (its star goes with it), and one I unsent for myself
- * is dropped here, so neither shows up.
+ * My starred messages, newest star first. A message unsent for everyone shows
+ * no content, so it is dropped here, and so is one I unsent for myself.
  */
 export async function loadStarred(
   supabase: Supabase,
@@ -32,19 +31,22 @@ export async function loadStarred(
   const [{ data: msgs }, { data: hides }] = await Promise.all([
     supabase
       .from("messages")
-      .select("id, conversation_id, sender_id, content, created_at")
+      .select("id, conversation_id, sender_id, content, created_at, unsent_at")
       .in("id", ids),
     supabase.from("message_hides").select("message_id").in("message_id", ids),
   ]);
 
   const hidden = new Set((hides ?? []).map((h) => h.message_id as string));
   const byId = new Map(
-    (msgs ?? []).map((m) => [m.id as string, m as Omit<StarredItem, "starred_at">])
+    (msgs ?? []).map((m) => [
+      m.id as string,
+      m as Omit<StarredItem, "starred_at"> & { unsent_at: string | null },
+    ])
   );
 
   return starRows.flatMap((s) => {
     const m = byId.get(s.message_id);
-    if (!m || hidden.has(s.message_id)) return [];
+    if (!m || m.unsent_at || hidden.has(s.message_id)) return [];
     return [{ ...m, starred_at: s.created_at }];
   });
 }

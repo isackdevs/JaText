@@ -435,6 +435,7 @@ export default function SettingsModal({
       {showStarred && (
         <StarredModal
           userId={user.id}
+          me={user}
           conversations={conversations}
           onClose={() => setShowStarred(false)}
           onOpen={(conversationId, messageId) => {
