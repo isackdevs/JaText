@@ -411,3 +411,53 @@ grant delete on public.messages to authenticated;
 
 alter table public.messages
   add column if not exists reply_to uuid references public.messages(id) on delete set null;
+
+-- Pins and stars: per user, visible only to that user ---------------------
+
+create table if not exists public.message_pins (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  message_id uuid not null references public.messages(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_id, message_id)
+);
+create table if not exists public.message_stars (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  message_id uuid not null references public.messages(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (user_id, message_id)
+);
+alter table public.message_pins enable row level security;
+alter table public.message_stars enable row level security;
+
+drop policy if exists "pins_select_own" on public.message_pins;
+create policy "pins_select_own" on public.message_pins
+  for select using (auth.uid() = user_id);
+drop policy if exists "pins_insert_own" on public.message_pins;
+create policy "pins_insert_own" on public.message_pins
+  for insert with check (
+    auth.uid() = user_id and exists (
+      select 1 from public.messages m
+      where m.id = message_id and public.is_participant(m.conversation_id)
+    )
+  );
+drop policy if exists "pins_delete_own" on public.message_pins;
+create policy "pins_delete_own" on public.message_pins
+  for delete using (auth.uid() = user_id);
+
+drop policy if exists "stars_select_own" on public.message_stars;
+create policy "stars_select_own" on public.message_stars
+  for select using (auth.uid() = user_id);
+drop policy if exists "stars_insert_own" on public.message_stars;
+create policy "stars_insert_own" on public.message_stars
+  for insert with check (
+    auth.uid() = user_id and exists (
+      select 1 from public.messages m
+      where m.id = message_id and public.is_participant(m.conversation_id)
+    )
+  );
+drop policy if exists "stars_delete_own" on public.message_stars;
+create policy "stars_delete_own" on public.message_stars
+  for delete using (auth.uid() = user_id);
+
+grant select, insert, delete on public.message_pins to authenticated;
+grant select, insert, delete on public.message_stars to authenticated;

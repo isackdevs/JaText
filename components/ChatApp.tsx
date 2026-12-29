@@ -44,6 +44,9 @@ export default function ChatApp() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const activeId = searchParams.get("c");
+  // Set when arriving from Starred messages: scroll to this message.
+  const jumpMessageId = searchParams.get("m");
+  const jumpNonce = searchParams.get("t") ?? "";
   const [user, setUser] = useState<UserInfo | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [requestCount, setRequestCount] = useState(0);
@@ -390,6 +393,7 @@ export default function ChatApp() {
             user={user}
             conversation={activeConversation}
             conversations={conversations}
+            jumpTo={jumpMessageId ? { id: jumpMessageId, nonce: jumpNonce } : null}
             onBack={() => select(null)}
             onOpenChat={onCreate}
           />

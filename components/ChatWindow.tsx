@@ -73,12 +73,15 @@ export default function ChatWindow({
   user,
   conversation,
   conversations,
+  jumpTo,
   onBack,
   onOpenChat,
 }: {
   user: UserInfo;
   conversation: Conversation;
   conversations: Conversation[];
+  /** Message to scroll to (from Starred messages). The nonce makes repeat jumps fire. */
+  jumpTo?: { id: string; nonce: string } | null;
   onBack: () => void;
   onOpenChat: (id: string, profile: Conversation["other"]) => void;
 }) {
@@ -100,6 +103,10 @@ export default function ChatWindow({
   const [unsend, setUnsend] = useState<UnsendFlow | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [forwardText, setForwardText] = useState<string | null>(null);
+  const [pins, setPins] = useState<{ message_id: string; created_at: string }[]>([]);
+  const [starredIds, setStarredIds] = useState<Set<string>>(new Set());
+  const [pinIndex, setPinIndex] = useState(0);
+  const [flashId, setFlashId] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
@@ -127,10 +134,21 @@ export default function ChatWindow({
       const { data: hideRows } = await supabase
         .from("message_hides")
         .select("message_id");
+      const { data: pinRows } = await supabase
+        .from("message_pins")
+        .select("message_id, created_at")
+        .order("created_at", { ascending: false });
+      const { data: starRows } = await supabase
+        .from("message_stars")
+        .select("message_id");
       if (!cancelled) {
         setMessages((data ?? []) as ChatMessage[]);
         setHidden(
           new Set((hideRows ?? []).map((r) => r.message_id as string))
+        );
+        setPins((pinRows ?? []) as { message_id: string; created_at: string }[]);
+        setStarredIds(
+          new Set((starRows ?? []).map((r) => r.message_id as string))
         );
         setLoaded(true);
       }
@@ -256,6 +274,84 @@ export default function ChatWindow({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  const jumpToMessage = useCallback((id: string) => {
+    const el = document.getElementById(`msg-${id}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    setFlashId(id);
+    window.setTimeout(
+      () => setFlashId((cur) => (cur === id ? null : cur)),
+      1500
+    );
+  }, []);
+
+  // Scroll to a message after arriving from Starred messages.
+  const jumpId = jumpTo?.id ?? null;
+  const jumpNonce = jumpTo?.nonce ?? "";
+  useEffect(() => {
+    if (!jumpId || !loaded) return;
+    const t = window.setTimeout(() => jumpToMessage(jumpId), 80);
+    return () => window.clearTimeout(t);
+  }, [jumpId, jumpNonce, loaded, jumpToMessage]);
+
+  const togglePin = async (m: ChatMessage) => {
+    const id = dbId(m);
+    const isPinned = pins.some((p) => p.message_id === id);
+    setMenu(null);
+    if (isPinned) {
+      setPins((prev) => prev.filter((p) => p.message_id !== id));
+      const { error } = await supabase
+        .from("message_pins")
+        .delete()
+        .eq("user_id", user.id)
+        .eq("message_id", id);
+      if (error) {
+        console.error("Unpin failed:", error.message);
+        setPins((prev) => [{ message_id: id, created_at: new Date().toISOString() }, ...prev]);
+      }
+    } else {
+      setPins((prev) => [{ message_id: id, created_at: new Date().toISOString() }, ...prev]);
+      const { error } = await supabase
+        .from("message_pins")
+        .insert({ user_id: user.id, message_id: id });
+      if (error) {
+        console.error("Pin failed:", error.message);
+        setPins((prev) => prev.filter((p) => p.message_id !== id));
+      }
+    }
+  };
+
+  const toggleStar = async (m: ChatMessage) => {
+    const id = dbId(m);
+    const isStarred = starredIds.has(id);
+    setMenu(null);
+    setStarredIds((prev) => {
+      const next = new Set(prev);
+      if (isStarred) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+    const { error } = isStarred
+      ? await supabase
+          .from("message_stars")
+          .delete()
+          .eq("user_id", user.id)
+          .eq("message_id", id)
+      : await supabase
+          .from("message_stars")
+          .insert({ user_id: user.id, message_id: id });
+    if (error) {
+      console.error("Star failed:", error.message);
+      // Roll back the optimistic change.
+      setStarredIds((prev) => {
+        const next = new Set(prev);
+        if (isStarred) next.add(id);
+        else next.delete(id);
+        return next;
+      });
+    }
+  };
 
   // Commit a pending unsend: delete for everyone, or hide for me.
   const commitPending = useCallback(async () => {
@@ -455,6 +551,9 @@ export default function ChatWindow({
   });
   const visibleIds = new Set(visible.map(dbId));
   const byId = new Map(messages.map((m) => [dbId(m), m]));
+  const pinned = pins.filter((p) => visibleIds.has(p.message_id));
+  const pinCur = pinned.length > 0 ? pinned[pinIndex % pinned.length] : null;
+  const pinContent = pinCur ? byId.get(pinCur.message_id)?.content ?? "" : "";
 
   const openMenu = (m: ChatMessage, x: number, y: number) => {
     if (m.pending || m.failed || selectMode) return;
@@ -519,8 +618,16 @@ export default function ChatWindow({
         setMenu(null);
         setForwardText(m.content);
       }),
-      soon("Pin", <Pin key="p" size={16} />),
-      soon("Star", <Star key="s" size={16} />),
+      item(
+        pins.some((p) => p.message_id === dbId(m)) ? "Unpin" : "Pin",
+        <Pin key="p" size={16} />,
+        () => void togglePin(m)
+      ),
+      item(
+        starredIds.has(dbId(m)) ? "Unstar" : "Star",
+        <Star key="s" size={16} />,
+        () => void toggleStar(m)
+      ),
       item("Select", <CheckSquare key="sel" size={16} />, () => startSelect(m)),
     ];
 
@@ -644,6 +751,26 @@ export default function ChatWindow({
         </div>
       </header>
 
+      {pinCur && (
+        <button
+          type="button"
+          onClick={() => {
+            jumpToMessage(pinCur.message_id);
+            setPinIndex((i) => i + 1);
+          }}
+          title="Go to pinned message"
+          className="absolute left-1/2 top-[calc(max(2.5rem,env(safe-area-inset-top))+7rem)] z-20 flex max-w-[78%] -translate-x-1/2 items-center gap-2 rounded-full border border-black/5 bg-white/85 px-3.5 py-1.5 text-[12px] text-[#1D1D1F] shadow-[0_4px_16px_rgba(0,0,0,0.10)] backdrop-blur-xl transition-transform duration-150 hover:scale-[1.02] active:scale-95 dark:border-white/10 dark:bg-[#1c1f24]/95 dark:text-white"
+        >
+          <Pin size={12} className="shrink-0 text-[#007AFF]" />
+          <span className="truncate">{pinContent}</span>
+          {pinned.length > 1 && (
+            <span className="shrink-0 text-black/40 dark:text-white/40">
+              {(pinIndex % pinned.length) + 1}/{pinned.length}
+            </span>
+          )}
+        </button>
+      )}
+
       <div
         ref={scrollRef}
         className="absolute inset-0 transform-gpu overscroll-contain overflow-y-auto px-4 pb-[max(7rem,env(safe-area-inset-bottom))] pt-[max(8rem,env(safe-area-inset-top))] md:px-8"
@@ -692,7 +819,7 @@ export default function ChatWindow({
           const quoteGone = !!m.reply_to && !(quoted && visibleIds.has(m.reply_to));
 
           return (
-            <div key={m.id} className="animate-[jatext-pop-in_0.22s_ease-out]">
+            <div key={m.id} id={`msg-${id}`} className="animate-[jatext-pop-in_0.22s_ease-out]">
               {label && (
                 <div className="py-3 text-center text-[11px] font-medium text-black/40 dark:text-white/40">
                   {label}
@@ -766,7 +893,7 @@ export default function ChatWindow({
                         : `border border-black/5 bg-white/85 text-[#1D1D1F] shadow-[0_2px_10px_rgba(0,0,0,0.05)] backdrop-blur-md dark:border-white/10 dark:bg-white/10 dark:text-white ${endGroup ? "rounded-bl-sm" : ""}`
                     } ${m.pending && !m.failed ? "opacity-70" : ""} ${
                       m.failed ? "cursor-pointer ring-1 ring-red-400" : ""
-                    } ${isSelected ? "ring-2 ring-[#007AFF]" : ""}`}
+                    } ${isSelected || flashId === id ? "ring-2 ring-[#007AFF]" : ""}`}
                   >
                     {m.content}
                   </div>

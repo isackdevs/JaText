@@ -1,27 +1,45 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Camera, Image as ImageIcon, LogOut } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Camera, ChevronRight, Image as ImageIcon, LogOut, Star } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import Avatar from "@/components/Avatar";
 import GlassModal from "@/components/GlassModal";
+import StarredModal from "@/components/StarredModal";
 import { applyTheme, readThemePref, THEME_KEY } from "@/utils/theme";
-import type { ThemePref, UserInfo } from "@/types";
+import { loadStarred } from "@/utils/starred";
+import type { Conversation, ThemePref, UserInfo } from "@/types";
 
 const FIVE_DAYS_MS = 5 * 24 * 60 * 60 * 1000;
 
 export default function SettingsModal({
   user,
+  conversations,
   onClose,
   onUpdated,
   onSignedOut,
 }: {
   user: UserInfo;
+  conversations: Conversation[];
   onClose: () => void;
   onUpdated: (u: UserInfo) => void;
   onSignedOut: () => void;
 }) {
   const supabase = useMemo(() => createClient(), []);
+  const router = useRouter();
+  // Starred messages: the entry only shows when at least one still exists.
+  const [starredCount, setStarredCount] = useState(0);
+  const [showStarred, setShowStarred] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    loadStarred(supabase, user.id).then((rows) => {
+      if (!cancelled) setStarredCount(rows.length);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [supabase, user.id]);
   const [name, setName] = useState(user.full_name);
   const [bio, setBio] = useState(user.bio ?? "");
   const [pronouns, setPronouns] = useState(user.pronouns ?? "");
@@ -362,6 +380,24 @@ export default function SettingsModal({
           </div>
         </div>
 
+        {starredCount > 0 && (
+          <div className="px-5 pb-1 pt-4">
+            <button
+              onClick={() => setShowStarred(true)}
+              className="flex h-11 w-full items-center justify-between rounded-full bg-black/5 px-4 text-[14px] font-medium text-[#1D1D1F] transition-all duration-150 hover:scale-[1.01] active:scale-95 dark:bg-white/10 dark:text-white"
+            >
+              <span className="flex items-center gap-2">
+                <Star size={15} className="text-[#007AFF]" />
+                Starred messages
+              </span>
+              <span className="flex items-center gap-1 text-black/45 dark:text-white/45">
+                {starredCount}
+                <ChevronRight size={15} />
+              </span>
+            </button>
+          </div>
+        )}
+
         <div className="border-t border-black/5 px-5 py-4 dark:border-white/10">
           <button
             onClick={signOut}
@@ -373,6 +409,21 @@ export default function SettingsModal({
           </button>
         </div>
       </div>
+      {showStarred && (
+        <StarredModal
+          userId={user.id}
+          conversations={conversations}
+          onClose={() => setShowStarred(false)}
+          onOpen={(conversationId, messageId) => {
+            setShowStarred(false);
+            onClose();
+            router.push(
+              `/chats?c=${conversationId}&m=${messageId}&t=${Date.now()}`,
+              { scroll: false }
+            );
+          }}
+        />
+      )}
     </GlassModal>
   );
 }
