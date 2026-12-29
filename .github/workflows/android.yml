@@ -65,8 +65,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp android/app/build/outputs/apk/release/app-release.apk JaText.apk
+          # Must match versionCode/versionName in android/app/build.gradle.kts.
+          printf '{"versionCode": %d, "versionName": "1.0.%s"}\n' "$((1000 + GITHUB_RUN_NUMBER))" "$GITHUB_RUN_NUMBER" > version.json
           gh release view android-latest >/dev/null 2>&1 || gh release create android-latest \
             --title "JaText Android (latest build)" \
             --notes "Latest APK built from ${GITHUB_SHA}. Install over the previous build." \
             --target "$GITHUB_SHA" --prerelease
-          gh release upload android-latest JaText.apk --clobber
+          gh release upload android-latest JaText.apk version.json --clobber

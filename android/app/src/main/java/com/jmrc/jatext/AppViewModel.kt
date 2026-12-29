@@ -32,6 +32,7 @@ enum class AuthState { Loading, SignedOut, SignedIn }
 /** App-wide state: session, the conversation list, and live updates. */
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("jatext", 0)
+    val updater = Updater(app, viewModelScope)
 
     var auth by mutableStateOf(AuthState.Loading)
     var me by mutableStateOf<ProfileRow?>(null)
