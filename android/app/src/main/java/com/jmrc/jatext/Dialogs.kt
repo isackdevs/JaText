@@ -441,7 +441,7 @@ fun PeopleDialog(vm: AppViewModel, me: ProfileRow, dark: Boolean, onClose: () ->
                         LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             items(incoming, key = { it.id }) { r ->
                                 val p = profiles[r.sender_id] ?: ProfileRow(id = r.sender_id)
-                                PersonRow(p, caption = "Wants to be friends") {
+                                PersonRow(p, caption = "Wants to be friends", stacked = true) {
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         OutlinedButton(
                                             onClick = { act(r.id) { Repo.respond(r.id, false); load() } },
@@ -497,26 +497,28 @@ fun PeopleDialog(vm: AppViewModel, me: ProfileRow, dark: Boolean, onClose: () ->
 }
 
 @Composable
-private fun PersonRow(p: ProfileRow, caption: String? = null, trailing: @Composable () -> Unit) {
-    Row(
+private fun PersonRow(p: ProfileRow, caption: String? = null, stacked: Boolean = false, trailing: @Composable () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+    Column(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .padding(horizontal = 6.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Avatar(url = p.avatar_url, name = displayName(p), size = 40)
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(displayName(p), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Text(
-                caption ?: handleOf(p),
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-                maxLines = 1,
-            )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Avatar(url = p.avatar_url, name = displayName(p), size = 40)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(displayName(p), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(caption ?: handleOf(p), fontSize = 12.sp, color = muted, maxLines = 1)
+            }
+            if (!stacked) trailing()
         }
-        trailing()
+        if (stacked) {
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+                trailing()
+            }
+        }
     }
 }
 
