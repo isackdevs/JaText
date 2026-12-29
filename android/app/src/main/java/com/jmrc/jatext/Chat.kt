@@ -83,6 +83,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.TimeoutCancellationException
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.android.Android
+import io.ktor.client.plugins.websocket.WebSockets
+import io.ktor.client.plugins.websocket.webSocket
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -141,6 +145,8 @@ fun ChatScreen(
     var dbgRecv by remember(conv.id) { mutableIntStateOf(0) }
     var dbgIns by remember(conv.id) { mutableIntStateOf(0) }
     var dbgErr by remember(conv.id) { mutableStateOf("") }
+    var dbgProbe by remember { mutableStateOf("testing") }
+    var dbgHist by remember(conv.id) { mutableStateOf("") }
     var lastTypingSent by remember(conv.id) { mutableLongStateOf(0L) }
     var showProfile by remember { mutableStateOf(false) }
     val listState: LazyListState = rememberLazyListState()
@@ -176,7 +182,14 @@ fun ChatScreen(
         val typing = ch.broadcastFlow<JsonObject>(event = "typing")
 
         var hideJob: Job? = null
-        launch { supabase.realtime.status.collect { dbgRt = it.toString() } }
+        launch {
+            supabase.realtime.status.collect {
+                dbgRt = it.toString()
+                dbgHist = (dbgHist + " " + it.toString()).takeLast(160)
+            }
+        }
+        // Raw websocket test, independent of the Supabase library.
+        launch { dbgProbe = probeWebSocket() }
         launch {
             inserts.collect { action ->
                 dbgIns++
@@ -358,7 +371,7 @@ fun ChatScreen(
 
         // TEMP debug readout (remove once typing works).
         Text(
-            "rt:$dbgRt\nsub:$dbgSub\ntyping sent:$dbgSent got:$dbgRecv\nmsgs got:$dbgIns\n$dbgErr",
+            "rt:$dbgRt\nsub:$dbgSub\ntyping sent:$dbgSent got:$dbgRecv\nmsgs got:$dbgIns\nws: $dbgProbe\nhist:$dbgHist\n$dbgErr",
             fontSize = 10.sp,
             color = Color(0xFFEF4444),
             modifier = Modifier
@@ -555,4 +568,24 @@ private fun describeError(e: Throwable): String {
         depth++
     }
     return parts.joinToString(" <- ")
+}
+
+/** Opens a bare websocket to the realtime endpoint and reports the result or exact error. */
+private suspend fun probeWebSocket(): String {
+    val client = HttpClient(Android) { install(WebSockets) }
+    return try {
+        var result = "no session"
+        withTimeout(10_000) {
+            client.webSocket(
+                urlString = "wss://nhkiigaccmglmhondghp.supabase.co/realtime/v1/websocket?apikey=$SUPABASE_ANON_KEY&vsn=1.0.0",
+            ) {
+                result = "open ok"
+            }
+        }
+        result
+    } catch (e: Exception) {
+        describeError(e)
+    } finally {
+        client.close()
+    }
 }
