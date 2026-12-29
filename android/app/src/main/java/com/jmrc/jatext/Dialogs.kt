@@ -869,7 +869,11 @@ private fun StarredDialog(
                     else -> list.forEach { m ->
                         val convName = vm.convs.firstOrNull { it.id == m.conversationId }
                             ?.let { displayName(it.other) } ?: "Conversation"
-                        Column(
+                        // The sender's avatar: me for my messages, the other person otherwise.
+                        val sender: ProfileRow? = if (m.senderId == vm.me?.id) vm.me
+                            else vm.convs.firstOrNull { it.id == m.conversationId }?.other
+                        val senderName = if (m.senderId == vm.me?.id) "You" else convName
+                        Row(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 8.dp)
@@ -877,24 +881,29 @@ private fun StarredDialog(
                                 .background(if (dark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.7f))
                                 .clickable { onOpen(m.conversationId, m.id) }
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.Top,
                         ) {
-                            Text(
-                                m.content,
-                                fontSize = 14.sp,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                            Avatar(url = sender?.avatar_url, name = senderName, size = 36)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
                                 Text(
-                                    convName,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
+                                    m.content,
+                                    fontSize = 14.sp,
+                                    maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
-                                    color = muted,
-                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
-                                Text(dividerText(parseMs(m.createdAt)), fontSize = 11.sp, color = muted)
+                                Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                                    Text(
+                                        senderName,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = muted,
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    )
+                                    Text(dividerText(parseMs(m.createdAt)), fontSize = 11.sp, color = muted)
+                                }
                             }
                         }
                     }

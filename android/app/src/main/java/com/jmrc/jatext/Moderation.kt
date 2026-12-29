@@ -1,5 +1,12 @@
 package com.jmrc.jatext
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -112,6 +119,9 @@ fun InboxDialog(me: ProfileRow, dark: Boolean, onClose: () -> Unit) {
 
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
     val cardFill = if (dark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.7f)
+    val fill = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f)
+    // One item open at a time; tapping the open one closes it.
+    var openKey by remember { mutableStateOf<String?>(null) }
 
     GlassDialog(dark = dark, width = 400, onClose = onClose) { close ->
         Column(Modifier.fillMaxWidth()) {
@@ -130,57 +140,86 @@ fun InboxDialog(me: ProfileRow, dark: Boolean, onClose: () -> Unit) {
                     Text("Nothing here yet.", fontSize = 13.sp, color = muted, modifier = Modifier.padding(vertical = 16.dp))
                 } else {
                     list.forEach { item ->
-                        Row(
+                        val expanded = openKey == item.key
+                        Column(
                             Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 8.dp)
                                 .clip(RoundedCornerShape(16.dp))
-                                .background(cardFill)
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.Top,
+                                .background(cardFill),
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                if (!item.isNotice) {
-                                    Text("ANNOUNCEMENT", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Blue)
-                                }
-                                Text(
-                                    item.title,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                if (item.body.isNotBlank()) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { openKey = if (expanded) null else item.key }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    if (!item.isNotice) {
+                                        Text("ANNOUNCEMENT", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Blue)
+                                    }
                                     Text(
-                                        item.body,
-                                        fontSize = 13.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                                        modifier = Modifier.padding(top = 4.dp),
+                                        item.title,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        dividerText(parseMs(item.createdAt)),
+                                        fontSize = 11.sp,
+                                        color = muted,
+                                        modifier = Modifier.padding(top = 2.dp),
                                     )
                                 }
-                                Text(
-                                    dividerText(parseMs(item.createdAt)),
-                                    fontSize = 11.sp,
-                                    color = muted,
-                                    modifier = Modifier.padding(top = 6.dp),
+                                Icon(
+                                    Icons.Filled.ChevronRight,
+                                    contentDescription = null,
+                                    tint = muted,
+                                    modifier = Modifier.size(18.dp).rotate(if (expanded) 90f else 0f),
                                 )
                             }
-                            Box(
-                                Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f))
-                                    .clickable {
-                                        items = items?.filter { it.key != item.key }
-                                        scope.launch {
-                                            runCatching {
-                                                if (item.isNotice) Repo.deleteNotification(item.id)
-                                                else Repo.dismissAnnouncement(me.id, item.id)
-                                            }
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center,
+                            AnimatedVisibility(
+                                visible = expanded,
+                                enter = expandVertically(tween(200)) + fadeIn(tween(200)),
+                                exit = shrinkVertically(tween(200)) + fadeOut(tween(160)),
                             ) {
-                                Icon(Icons.Filled.Delete, contentDescription = "Delete", tint = muted, modifier = Modifier.size(15.dp))
+                                Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp)) {
+                                    if (item.body.isNotBlank()) {
+                                        Text(
+                                            item.body,
+                                            fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                        )
+                                    }
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                                        horizontalArrangement = Arrangement.End,
+                                    ) {
+                                        Row(
+                                            Modifier
+                                                .clip(CircleShape)
+                                                .background(fill)
+                                                .clickable {
+                                                    items = items?.filter { it.key != item.key }
+                                                    scope.launch {
+                                                        runCatching {
+                                                            if (item.isNotice) Repo.deleteNotification(item.id)
+                                                            else Repo.dismissAnnouncement(me.id, item.id)
+                                                        }
+                                                    }
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(Icons.Filled.Delete, contentDescription = null, tint = muted, modifier = Modifier.size(13.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Delete", fontSize = 12.sp, color = muted)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -210,6 +249,8 @@ fun ReportsDialog(dark: Boolean, onClose: () -> Unit) {
     }
 
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+    // One report open at a time; tapping the open one closes it.
+    var openId by remember { mutableStateOf<String?>(null) }
 
     GlassDialog(dark = dark, width = 420, onClose = onClose) { close ->
         Column(Modifier.fillMaxWidth()) {
@@ -231,7 +272,12 @@ fun ReportsDialog(dark: Boolean, onClose: () -> Unit) {
                     Text("No reports.", fontSize = 13.sp, color = muted, modifier = Modifier.padding(vertical = 16.dp))
                 } else {
                     list.forEach { r ->
-                        ReportCard(r, dark) { reload = reload + 1 }
+                        ReportCard(
+                            r = r,
+                            dark = dark,
+                            expanded = openId == r.id,
+                            onToggle = { openId = if (openId == r.id) null else r.id },
+                        ) { reload = reload + 1 }
                     }
                 }
             }
@@ -240,7 +286,13 @@ fun ReportsDialog(dark: Boolean, onClose: () -> Unit) {
 }
 
 @Composable
-private fun ReportCard(r: ReportRow, dark: Boolean, onApplied: () -> Unit) {
+private fun ReportCard(
+    r: ReportRow,
+    dark: Boolean,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onApplied: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var takedown by remember { mutableStateOf(true) }
     var sanction by remember { mutableStateOf("none") }
@@ -259,26 +311,54 @@ private fun ReportCard(r: ReportRow, dark: Boolean, onApplied: () -> Unit) {
             .fillMaxWidth()
             .padding(bottom = 10.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(cardFill)
-            .padding(14.dp),
+            .background(cardFill),
     ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "Reported by " + who(r.reporter),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+        // Collapsed row: who reported, and the start of the message. Tap to open.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Reported by " + who(r.reporter),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    r.content,
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            Icon(
+                Icons.Filled.ChevronRight,
+                contentDescription = null,
+                tint = muted,
+                modifier = Modifier.size(18.dp).rotate(if (expanded) 90f else 0f),
             )
-            Text(dividerText(parseMs(r.created_at)), fontSize = 11.sp, color = muted)
         }
+        // Expanded details and moderator controls, animated open and closed.
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically(tween(200)) + fadeIn(tween(200)),
+            exit = shrinkVertically(tween(200)) + fadeOut(tween(160)),
+        ) {
+        Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp)) {
+        Text(dividerText(parseMs(r.created_at)), fontSize = 11.sp, color = muted)
         Text(
             r.content,
             fontSize = 14.sp,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier
-                .padding(top = 8.dp)
+                .padding(top = 6.dp)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .background(fill)
@@ -362,6 +442,8 @@ private fun ReportCard(r: ReportRow, dark: Boolean, onApplied: () -> Unit) {
                 color = muted,
                 modifier = Modifier.padding(top = 6.dp),
             )
+        }
+        }
         }
     }
 }
