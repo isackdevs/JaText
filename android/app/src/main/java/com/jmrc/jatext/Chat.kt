@@ -84,7 +84,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.TimeoutCancellationException
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.android.Android
+import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.websocket.WebSockets
 import io.ktor.client.plugins.websocket.webSocket
 import kotlinx.serialization.json.JsonObject
@@ -572,7 +572,7 @@ private fun describeError(e: Throwable): String {
 
 /** Opens a bare websocket to the realtime endpoint and reports the result or exact error. */
 private suspend fun probeWebSocket(): String {
-    val client = HttpClient(Android) { install(WebSockets) }
+    val client = HttpClient(OkHttp) { install(WebSockets) }
     return try {
         var result = "no session"
         withTimeout(10_000) {
