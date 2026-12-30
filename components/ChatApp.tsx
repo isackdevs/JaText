@@ -54,6 +54,8 @@ export default function ChatApp() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [requestCount, setRequestCount] = useState(0);
   const [ready, setReady] = useState(false);
+  // My id for realtime handlers that cannot read state.
+  const meId = useRef<string | null>(null);
 
   // Auth guard + conversation load. Reused for background resync.
   const loadAll = useCallback(async () => {
@@ -64,6 +66,9 @@ export default function ChatApp() {
       router.replace("/login");
       return;
     }
+    meId.current = user.id;
+    // Opening the app means I have received everything waiting for me.
+    void supabase.rpc("mark_delivered", { p_conv: null });
 
       // Own profile (with a fallback for users created before the trigger).
       let { data: profile } = await supabase
@@ -297,6 +302,10 @@ export default function ChatApp() {
         { event: "INSERT", schema: "public", table: "messages" },
         (payload) => {
           const m = payload.new as ChatMessage;
+          // Someone else's message reached this device: mark it delivered for them.
+          if (m.sender_id !== meId.current && m.conversation_id) {
+            void supabase.rpc("mark_delivered", { p_conv: m.conversation_id });
+          }
           // A chat I had deleted comes back when someone writes to it: reload the list.
           if (!m.conversation_id || !knownIds.current.has(m.conversation_id)) {
             void loadAll();

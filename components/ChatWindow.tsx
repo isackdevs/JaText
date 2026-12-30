@@ -13,7 +13,9 @@ import {
   ArrowUp,
   AudioLines,
   Check,
+  CheckCheck,
   ChevronRight,
+  CircleAlert,
   Copy,
   Flag,
   Forward,
@@ -55,6 +57,8 @@ const UNSENT_TEXT = "This message was unsended.";
 
 /** Database id of a message (optimistic copies keep the real id in real_id). */
 const dbId = (m: ChatMessage) => m.real_id ?? m.id;
+// Timestamp in ms; 0 when missing. Used for delivered and read comparisons.
+const ms = (iso: string | null | undefined) => (iso ? new Date(iso).getTime() : 0);
 
 type Pending = {
   ids: string[];
@@ -130,6 +134,8 @@ export default function ChatWindow({
   const [forwardText, setForwardText] = useState<string | null>(null);
   const [pins, setPins] = useState<{ message_id: string; created_at: string }[]>([]);
   const [starredIds, setStarredIds] = useState<Set<string>>(new Set());
+  // The other person's receipt marks for this chat (ms). Drives Delivered and Read.
+  const [otherMarks, setOtherMarks] = useState({ delivered: 0, read: 0 });
   const [pinIndex, setPinIndex] = useState(0);
   const [flashId, setFlashId] = useState<string | null>(null);
   // My active timeout or ban (only one shows). Enforced in the database too.
@@ -179,6 +185,20 @@ export default function ChatWindow({
   // Message under a finger during a long press (drives the press animation).
   const [pressId, setPressId] = useState<string | null>(null);
 
+  // Reading: while this chat is on screen and the tab is visible, mark it read.
+  // Runs on load, on each new message in view, and when the tab comes back.
+  useEffect(() => {
+    if (!loaded) return;
+    const markRead = () => {
+      if (document.visibilityState === "visible") {
+        void supabase.rpc("mark_read", { p_conv: conversation.id });
+      }
+    };
+    markRead();
+    document.addEventListener("visibilitychange", markRead);
+    return () => document.removeEventListener("visibilitychange", markRead);
+  }, [loaded, messages.length, conversation.id, supabase]);
+
   // Load history once per conversation, then stream new messages live.
   useEffect(() => {
     let cancelled = false;
@@ -216,7 +236,17 @@ export default function ChatWindow({
         .select("blocked_id")
         .eq("blocked_id", conversation.other.id)
         .maybeSingle();
+      const { data: markRow } = await supabase
+        .from("conversation_participants")
+        .select("last_delivered_at, last_read_at")
+        .eq("conversation_id", conversation.id)
+        .neq("user_id", user.id)
+        .maybeSingle();
       if (!cancelled) {
+        setOtherMarks({
+          delivered: ms(markRow?.last_delivered_at as string | null),
+          read: ms(markRow?.last_read_at as string | null),
+        });
         setBlockedByMe(!!blockRow);
         setSanction(
           (sanctionRows?.[0] as { kind: string; expires_at: string } | undefined) ?? null
@@ -298,7 +328,30 @@ export default function ChatWindow({
           );
         }
       )
+      // The other person's delivered and read marks arrive as participant updates.
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "conversation_participants",
+          filter: `conversation_id=eq.${conversation.id}`,
+        },
+        (payload) => {
+          const r = payload.new as {
+            user_id?: string;
+            last_delivered_at?: string | null;
+            last_read_at?: string | null;
+          };
+          if (!r || r.user_id === user.id) return;
+          setOtherMarks((prev) => ({
+            delivered: Math.max(prev.delivered, ms(r.last_delivered_at)),
+            read: Math.max(prev.read, ms(r.last_read_at)),
+          }));
+        }
+      )
       // Typing indicator over realtime broadcast: no database writes.
+
       .on("broadcast", { event: "typing" }, ({ payload }) => {
         const p = payload as { user_id?: string };
         if (!p || p.user_id === user.id) return;
@@ -734,6 +787,15 @@ export default function ChatWindow({
     );
   });
   const visibleIds = new Set(visible.map(dbId));
+  // The newest message of mine that was actually sent carries the Delivered or Read line.
+  let statusId: string | null = null;
+  for (let i = visible.length - 1; i >= 0; i--) {
+    const x = visible[i];
+    if (x.sender_id === user.id && !x.pending && !x.failed && !x.unsent_at) {
+      statusId = dbId(x);
+      break;
+    }
+  }
   const byId = new Map(messages.map((m) => [dbId(m), m]));
   const pinned = pins.filter((p) => visibleIds.has(p.message_id));
   const pinCur = pinned.length > 0 ? pinned[pinIndex % pinned.length] : null;
@@ -1132,6 +1194,17 @@ export default function ChatWindow({
           const cd = new Date(m.created_at);
           const id = dbId(m);
           const isSelected = selectMode && selected.has(id);
+          // Receipt for my newest sent message: read beats delivered, and neither
+          // shows until the other person's marks reach this message's time.
+          const sentAt = new Date(m.created_at).getTime();
+          const receipt =
+            mine && id === statusId && !m.pending && !m.failed
+              ? otherMarks.read >= sentAt
+                ? "read"
+                : otherMarks.delivered >= sentAt
+                  ? "delivered"
+                  : null
+              : null;
 
           const prevGap = prev
             ? cd.getTime() - new Date(prev.created_at).getTime() > THIRTY_MIN ||
@@ -1173,6 +1246,16 @@ export default function ChatWindow({
                   >
                     {isSelected && <Check size={12} />}
                   </span>
+                )}
+                {mine && m.failed && (
+                  <button
+                    type="button"
+                    onClick={() => retry(m)}
+                    aria-label="Not sent. Try again?"
+                    className="flex h-5 w-5 shrink-0 animate-[jatext-pop-in_0.2s_ease-out] items-center justify-center rounded-full bg-red-500 text-[12px] font-bold leading-none text-white"
+                  >
+                    !
+                  </button>
                 )}
                 <div className="max-w-[75%] md:max-w-[65%]">
                   {m.reply_to && (
@@ -1228,7 +1311,7 @@ export default function ChatWindow({
                     onClick={
                       mine && m.failed ? () => retry(m) : undefined
                     }
-                    className={`select-none whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[15px] leading-snug transition-transform duration-150 [-webkit-touch-callout:none] ${
+                    className={`select-none whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[15px] leading-snug transition-[transform,opacity] duration-200 [-webkit-touch-callout:none] ${
                       mine
                         ? `bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.30)] ${endGroup ? "rounded-br-sm" : ""}`
                         : `border border-black/5 bg-white/85 text-[#1D1D1F] shadow-[0_2px_10px_rgba(0,0,0,0.05)] backdrop-blur-md dark:border-white/10 dark:bg-[#1c1f24]/80 dark:text-white ${endGroup ? "rounded-bl-sm" : ""}`
@@ -1256,8 +1339,28 @@ export default function ChatWindow({
                     </span>
                   </div>
                   {m.failed && (
-                    <div className="mt-0.5 text-right text-[11px] font-medium text-red-500">
-                      Not delivered. Tap to retry.
+                    <button
+                      type="button"
+                      onClick={() => retry(m)}
+                      className="mt-0.5 block w-full animate-[jatext-pop-in_0.2s_ease-out] text-right text-[11px] font-semibold text-red-500 hover:underline"
+                    >
+                      Not sent. Try again?
+                    </button>
+                  )}
+                  {receipt && (
+                    <div
+                      key={receipt}
+                      className="mt-0.5 flex animate-[jatext-pop-in_0.2s_ease-out] items-center justify-end gap-1 text-[11px] font-medium"
+                    >
+                      <CheckCheck
+                        size={13}
+                        className={receipt === "read" ? "text-[#007AFF]" : "text-black/40 dark:text-white/50"}
+                      />
+                      <span
+                        className={receipt === "read" ? "text-[#007AFF]" : "text-black/45 dark:text-white/50"}
+                      >
+                        {receipt === "read" ? "Read" : "Delivered"}
+                      </span>
                     </div>
                   )}
                 </div>
