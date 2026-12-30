@@ -312,7 +312,7 @@ fun ConversationRow(conv: ConvUi, selected: Boolean, onClick: () -> Unit) {
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Avatar(url = conv.other.avatar_url, name = name, size = 40)
+        PresenceAvatar(url = conv.other.avatar_url, name = name, size = 40, userId = conv.other.id)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(name, color = textColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)

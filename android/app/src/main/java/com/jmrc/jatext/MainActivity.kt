@@ -56,6 +56,17 @@ class MainActivity : ComponentActivity() {
         vm.updater.resumeIfPending(this)
     }
 
+    // Presence follows the foreground: leaving it shows me offline, returning shows me online.
+    override fun onStart() {
+        super.onStart()
+        PresenceControl.setActive(true)
+    }
+
+    override fun onStop() {
+        PresenceControl.setActive(false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         vm.handleDeeplink(intent)
