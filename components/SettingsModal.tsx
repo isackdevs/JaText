@@ -11,7 +11,7 @@ import InboxModal from "@/components/InboxModal";
 import ReportsModal from "@/components/ReportsModal";
 import AnnouncementModal from "@/components/AnnouncementModal";
 import BlockedUsersModal from "@/components/BlockedUsersModal";
-import { disablePush, enablePush, pushActive, pushSupported } from "@/components/push";
+import { disablePush, enablePush, pushActive, pushSupported, unregisterPush } from "@/components/push";
 import { applyTheme, readThemePref, THEME_KEY } from "@/utils/theme";
 import { loadStarred } from "@/utils/starred";
 import type { Conversation, ThemePref, UserInfo } from "@/types";
@@ -185,6 +185,11 @@ export default function SettingsModal({
 
   const signOut = async () => {
     setSigningOut(true);
+    // This browser must stop getting the account's notifications. Capped so sign-out never hangs.
+    await Promise.race([
+      unregisterPush(supabase).catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 4000)),
+    ]);
     await supabase.auth.signOut();
     onSignedOut();
   };

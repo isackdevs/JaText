@@ -62,6 +62,18 @@ export async function enablePush(supabase: Client): Promise<boolean> {
   return true;
 }
 
+/**
+ * Removes this browser's endpoint from the signed-in account on sign-out. The browser keeps its
+ * subscription, so the next sign-in on this browser re-registers it (see ChatApp).
+ */
+export async function unregisterPush(supabase: Client): Promise<void> {
+  if (!pushSupported()) return;
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  if (!sub) return;
+  await supabase.rpc("unregister_push_endpoint", { p_endpoint: sub.endpoint });
+}
+
 /** Removes this browser's subscription from the server and the browser. */
 export async function disablePush(supabase: Client): Promise<void> {
   if (!pushSupported()) return;
