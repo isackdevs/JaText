@@ -465,10 +465,24 @@ private fun ReportCard(
                 .background(fill)
                 .padding(10.dp),
         )
-        Text("From " + who(r.reported), fontSize = 12.sp, color = muted, modifier = Modifier.padding(top = 6.dp))
+        Text(
+            (if (r.kind == "user") "About " else "From ") + who(r.reported),
+            fontSize = 12.sp,
+            color = muted,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        // A user report has no message to take down, so the checkbox only shows for message reports.
+        r.attachment_url?.let { url ->
+            coil.compose.AsyncImage(
+                model = url,
+                contentDescription = "Attached evidence",
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.padding(top = 8.dp).fillMaxWidth().height(180.dp).clip(RoundedCornerShape(12.dp)),
+            )
+        }
 
         if (open) {
-            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (r.kind == "message") Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = takedown, onCheckedChange = { takedown = it })
                 Text("Take down the message", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
             }
@@ -517,7 +531,7 @@ private fun ReportCard(
                         val res = runCatching {
                             Repo.moderateReport(
                                 reportId = r.id,
-                                takedown = takedown,
+                                takedown = r.kind == "message" && takedown,
                                 sanction = sanction,
                                 amount = if (sanction == "none") null else n,
                                 unit = if (sanction == "none") null else unit,

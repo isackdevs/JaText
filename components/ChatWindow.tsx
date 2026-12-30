@@ -21,14 +21,24 @@ import {
   Reply,
   Star,
   Trash2,
-  Video,
   X,
   CheckSquare,
+  EllipsisVertical,
+  UserRound,
+  Search,
+  Ban,
+  Eraser,
 } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import Avatar from "@/components/Avatar";
 import PeopleModal from "@/components/PeopleModal";
 import ProfileModal from "@/components/ProfileModal";
+import ReportUserModal from "@/components/ReportUserModal";
+import {
+  BLOCKS_CHANGED,
+  notifyBlocksChanged,
+  notifyConversationsChanged,
+} from "@/utils/chatActions";
 import { dayLabel, handle, startOfLocal, timeShort } from "@/utils/format";
 import type { ChatMessage, Conversation, UserInfo } from "@/types";
 
@@ -83,6 +93,7 @@ export default function ChatWindow({
   jumpTo,
   onBack,
   onOpenChat,
+  onRemoved,
 }: {
   user: UserInfo;
   conversation: Conversation;
@@ -91,6 +102,8 @@ export default function ChatWindow({
   jumpTo?: { id: string; nonce: string } | null;
   onBack: () => void;
   onOpenChat: (id: string, profile: Conversation["other"]) => void;
+  /** Called after this chat is deleted, so the parent can leave it. */
+  onRemoved: (id: string) => void;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -117,6 +130,15 @@ export default function ChatWindow({
   // My active timeout or ban (only one shows). Enforced in the database too.
   const [sanction, setSanction] = useState<{ kind: string; expires_at: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Chat actions menu (top right), search, report, confirmations, and blocks.
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [actionsLeaving, setActionsLeaving] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [confirmAct, setConfirmAct] = useState<{ kind: "clear" | "delete"; stage: 1 | 2 } | null>(null);
+  const [blockedByMe, setBlockedByMe] = useState(false);
+  // Bumped to re-read this chat (after unblocking, or a block change elsewhere).
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     if (!notice) return;
@@ -173,7 +195,13 @@ export default function ChatWindow({
         .gt("expires_at", new Date().toISOString())
         .order("expires_at", { ascending: false })
         .limit(1);
+      const { data: blockRow } = await supabase
+        .from("user_blocks")
+        .select("blocked_id")
+        .eq("blocked_id", conversation.other.id)
+        .maybeSingle();
       if (!cancelled) {
+        setBlockedByMe(!!blockRow);
         setSanction(
           (sanctionRows?.[0] as { kind: string; expires_at: string } | undefined) ?? null
         );
@@ -281,7 +309,14 @@ export default function ChatWindow({
       }
       supabase.removeChannel(channel);
     };
-  }, [supabase, conversation.id, user.id]);
+  }, [supabase, conversation.id, user.id, reloadKey]);
+
+  // Blocks changed here or in Settings: re-read so hidden messages update.
+  useEffect(() => {
+    const onChange = () => setReloadKey((k) => k + 1);
+    window.addEventListener(BLOCKS_CHANGED, onChange);
+    return () => window.removeEventListener(BLOCKS_CHANGED, onChange);
+  }, []);
 
   // Resync messages when returning from the background (PWA/TWA); keeps any
   // in-flight optimistic bubbles that have not been confirmed yet.
@@ -677,6 +712,8 @@ export default function ChatWindow({
     const id = dbId(m);
     return (
       !hidden.has(id) &&
+      // Someone I blocked: I do not see their messages.
+      !(blockedByMe && m.sender_id === other.id) &&
       !(pending && pending.mode === "me" && pending.ids.includes(id))
     );
   });
@@ -847,6 +884,98 @@ export default function ChatWindow({
     scheduleUnsend(ids, mode);
   };
 
+  // Chat actions menu: animates out, then unmounts.
+  const closeActions = () => {
+    if (!actionsOpen || actionsLeaving) return;
+    setActionsLeaving(true);
+    window.setTimeout(() => {
+      setActionsOpen(false);
+      setActionsLeaving(false);
+    }, MENU_OUT_MS);
+  };
+
+  // Block or unblock. Blocking hides their messages here and locks sending.
+  const toggleBlock = async () => {
+    const unblocking = blockedByMe;
+    const { error } = await supabase.rpc(unblocking ? "unblock_user" : "block_user", {
+      p_user: other.id,
+    });
+    if (error) {
+      setNotice(error.message);
+      return;
+    }
+    setBlockedByMe(!unblocking);
+    if (!unblocking) setReplyTo(null);
+    setNotice(unblocking ? `Unblocked ${nameOf(other)}.` : `Blocked ${nameOf(other)}.`);
+    notifyBlocksChanged();
+  };
+
+  // Clear: hides every message for me only. The other person keeps theirs. The chat stays.
+  const runClear = async () => {
+    const { error } = await supabase.rpc("clear_conversation", { p_conv: conversation.id });
+    if (error) {
+      setNotice(error.message);
+      return;
+    }
+    setMessages([]);
+    setPins([]);
+    setPinIndex(0);
+    setReplyTo(null);
+    setNotice("Chat cleared.");
+    notifyConversationsChanged();
+  };
+
+  // Delete: I leave the chat, and its messages are hidden for me. The other person keeps theirs.
+  const runDelete = async () => {
+    const { error } = await supabase.rpc("delete_conversation", { p_conv: conversation.id });
+    if (error) {
+      setNotice(error.message);
+      return;
+    }
+    notifyConversationsChanged();
+    onRemoved(conversation.id);
+  };
+
+  // Two confirmations for clear and delete.
+  const confirmNext = async () => {
+    if (!confirmAct) return;
+    if (confirmAct.stage === 1) {
+      setConfirmAct({ kind: confirmAct.kind, stage: 2 });
+      return;
+    }
+    const kind = confirmAct.kind;
+    setConfirmAct(null);
+    if (kind === "clear") await runClear();
+    else await runDelete();
+  };
+
+  const selectAllVisible = () => {
+    setSelected(
+      new Set(visible.filter((m) => !m.pending && !m.failed && !m.unsent_at).map(dbId))
+    );
+  };
+
+  // Menu for the chat itself (the ⋮ button). Placeholders are marked Soon.
+  const actionItems: {
+    key: string;
+    label: string;
+    icon?: ReactNode;
+    soon?: boolean;
+    danger?: boolean;
+    run: () => void;
+  }[] = [
+    { key: "info", label: "Contact info", icon: <UserRound size={16} />, run: () => { closeActions(); setShowProfile(true); } },
+    { key: "search", label: "Search", icon: <Search size={16} />, run: () => { closeActions(); setSearchOpen(true); } },
+    { key: "select", label: "Select messages", icon: <CheckSquare size={16} />, run: () => { closeActions(); setSelectMode(true); setSelected(new Set()); } },
+    { key: "theme", label: "Chat theme", soon: true, run: () => {} },
+    { key: "bubble", label: "Chat bubble", soon: true, run: () => {} },
+    { key: "close", label: "Close chat", icon: <X size={16} />, run: () => { closeActions(); goBack(); } },
+    { key: "report", label: "Report", icon: <Flag size={16} />, run: () => { closeActions(); setReportOpen(true); } },
+    { key: "block", label: blockedByMe ? "Unblock" : "Block", icon: <Ban size={16} />, run: () => { closeActions(); void toggleBlock(); } },
+    { key: "clear", label: "Clear chat", icon: <Eraser size={16} />, danger: true, run: () => { closeActions(); setConfirmAct({ kind: "clear", stage: 1 }); } },
+    { key: "delete", label: "Delete chat", icon: <Trash2 size={16} />, danger: true, run: () => { closeActions(); setConfirmAct({ kind: "delete", stage: 1 }); } },
+  ];
+
   const menuPos = (x: number, y: number, count: number) => {
     if (typeof window === "undefined") return { left: x, top: y };
     const h = count * 44 + 16;
@@ -877,10 +1006,13 @@ export default function ChatWindow({
             <ArrowLeft size={19} />
           </button>
           <button
-            title="Video calls coming soon"
+            type="button"
+            onClick={() => (actionsOpen ? closeActions() : setActionsOpen(true))}
+            title="More"
+            aria-expanded={actionsOpen}
             className={`${sideBtn} absolute right-0 top-0.5`}
           >
-            <Video size={18} />
+            <EllipsisVertical size={18} />
           </button>
 
           <div className="flex animate-[jatext-slide-up_0.3s_ease-out] flex-col items-center">
@@ -1150,6 +1282,13 @@ export default function ChatWindow({
             </span>
             <button
               type="button"
+              onClick={selectAllVisible}
+              className="rounded-full px-3 py-1.5 text-[14px] font-medium text-[#007AFF] transition-transform active:scale-95"
+            >
+              All
+            </button>
+            <button
+              type="button"
               disabled={selected.size === 0}
               onClick={startSelectUnsend}
               className="flex items-center gap-1.5 rounded-full bg-red-500 px-4 py-1.5 text-[14px] font-semibold text-white shadow-[0_2px_10px_rgba(239,68,68,0.30)] disabled:opacity-40"
@@ -1157,6 +1296,29 @@ export default function ChatWindow({
               <Trash2 size={14} />
               Unsend
             </button>
+          </div>
+        </div>
+      ) : blockedByMe ? (
+        <div
+          ref={setComposerEl}
+          className="absolute inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex justify-center px-3"
+        >
+          <div className="flex w-full max-w-xl animate-[jatext-pop-in_0.18s_ease-out] flex-col items-center gap-3 rounded-2xl border border-white/60 bg-white/85 px-4 py-3.5 text-center shadow-[0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1a1d22]/90">
+            <p className="text-[14px] text-[#1D1D1F] dark:text-white">
+              You have blocked {nameOf(other)}. You won&apos;t be able to chat.
+            </p>
+            <div className="flex w-full gap-2">
+              <button type="button" className={btnPlain} onClick={() => void toggleBlock()}>
+                Unblock
+              </button>
+              <button
+                type="button"
+                className={btnDanger}
+                onClick={() => setConfirmAct({ kind: "delete", stage: 1 })}
+              >
+                Delete chat
+              </button>
+            </div>
           </div>
         </div>
       ) : (
@@ -1235,6 +1397,51 @@ export default function ChatWindow({
             )}
           </div>
         </form>
+      )}
+
+      {/* Chat actions (the ⋮ button). Closes on any outside tap. */}
+      {actionsOpen && (
+        <>
+          <div
+            className="fixed inset-0 z-[25]"
+            onClick={closeActions}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              closeActions();
+            }}
+          />
+          <div
+            style={{ transformOrigin: "top right" }}
+            className={`absolute right-3 top-[calc(max(2.5rem,env(safe-area-inset-top))+3.5rem)] z-30 w-60 overflow-hidden rounded-2xl border border-black/5 bg-white/92 py-1 shadow-[0_18px_50px_rgba(0,0,0,0.22)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1c1f24]/95 ${
+              actionsLeaving
+                ? "animate-[jatext-fade-out_0.16s_ease-in_forwards]"
+                : "animate-[jatext-pop-in_0.18s_ease-out]"
+            }`}
+          >
+            {actionItems.map((it) => (
+              <button
+                key={it.key}
+                type="button"
+                disabled={it.soon}
+                onClick={it.run}
+                className={`flex h-11 w-full items-center justify-between px-4 text-[15px] transition-[transform,background-color] duration-150 active:scale-[0.97] ${
+                  it.soon
+                    ? "cursor-default text-black/35 dark:text-white/35"
+                    : it.danger
+                      ? "text-red-500 hover:bg-red-500/10"
+                      : "text-[#1D1D1F] hover:bg-black/5 dark:text-white dark:hover:bg-white/10"
+                }`}
+              >
+                <span>{it.label}</span>
+                {it.soon ? (
+                  <span className="text-[11px] font-medium">Soon</span>
+                ) : (
+                  <span className="opacity-70">{it.icon}</span>
+                )}
+              </button>
+            ))}
+          </div>
+        </>
       )}
 
       {/* Long-press / right-click menu */}
@@ -1391,6 +1598,63 @@ export default function ChatWindow({
         />
       )}
 
+      {searchOpen && (
+        <SearchPanel
+          messages={visible}
+          me={user.id}
+          other={other}
+          onPick={(id) => {
+            setSearchOpen(false);
+            jumpToMessage(id);
+          }}
+          onClose={() => setSearchOpen(false)}
+        />
+      )}
+
+      {reportOpen && (
+        <ReportUserModal
+          reporterId={user.id}
+          targetId={other.id}
+          targetName={nameOf(other)}
+          onClose={() => setReportOpen(false)}
+          onSent={(msg) => {
+            setReportOpen(false);
+            setNotice(msg);
+          }}
+        />
+      )}
+
+      {confirmAct && (
+        <Sheet
+          title={
+            confirmAct.stage === 2
+              ? "Are you absolutely sure?"
+              : confirmAct.kind === "clear"
+                ? "Clear this chat?"
+                : "Delete this chat?"
+          }
+          onClose={() => setConfirmAct(null)}
+        >
+          <p className="text-center text-[13px] leading-relaxed text-black/60 dark:text-white/60">
+            {confirmAct.stage === 2
+              ? "This cannot be undone."
+              : confirmAct.kind === "clear"
+                ? "This removes every message in this chat from your side only. The other person keeps theirs."
+                : "This removes the chat from your list and hides its messages for you only. The other person keeps theirs."}
+          </p>
+          <button type="button" className={btnDanger} onClick={() => void confirmNext()}>
+            {confirmAct.stage === 2
+              ? confirmAct.kind === "clear"
+                ? "Yes, clear chat"
+                : "Yes, delete chat"
+              : "Continue"}
+          </button>
+          <button type="button" className={btnPlain} onClick={() => setConfirmAct(null)}>
+            Cancel
+          </button>
+        </Sheet>
+      )}
+
       {showProfile && (
         <ProfileModal
           profile={other}
@@ -1398,6 +1662,101 @@ export default function ChatWindow({
           onClose={() => setShowProfile(false)}
         />
       )}
+    </div>
+  );
+}
+
+/** Search this chat's loaded messages. Tapping a result jumps to it. */
+function SearchPanel({
+  messages,
+  me,
+  other,
+  onPick,
+  onClose,
+}: {
+  messages: ChatMessage[];
+  me: string;
+  other: Conversation["other"];
+  onPick: (id: string) => void;
+  onClose: () => void;
+}) {
+  const [q, setQ] = useState("");
+  const [leaving, setLeaving] = useState(false);
+  const leave = () => {
+    if (leaving) return;
+    setLeaving(true);
+    window.setTimeout(onClose, 160);
+  };
+  const term = q.trim().toLowerCase();
+  // Newest first, capped so a broad search stays quick.
+  const results = term
+    ? messages
+        .filter((m) => !m.unsent_at && m.content.toLowerCase().includes(term))
+        .reverse()
+        .slice(0, 100)
+    : [];
+  return (
+    <div
+      className={`fixed inset-0 z-50 flex items-end justify-center bg-black/25 px-3 pb-3 pt-16 md:items-center ${
+        leaving ? "animate-[jatext-fade-out_0.16s_ease-in_forwards]" : "animate-[jatext-fade-in_0.15s_ease-out]"
+      }`}
+      onClick={leave}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className={`flex max-h-full w-full max-w-md flex-col overflow-hidden rounded-3xl border border-white/60 bg-white/95 shadow-[0_20px_60px_rgba(0,0,0,0.25)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1c1f24]/95 ${
+          leaving
+            ? "animate-[jatext-modal-out_0.16s_ease-in_forwards]"
+            : "animate-[jatext-slide-up_0.25s_cubic-bezier(0.22,1,0.36,1)]"
+        }`}
+      >
+        <div className="flex items-center gap-2 border-b border-black/5 px-4 py-3 dark:border-white/10">
+          <Search size={16} className="shrink-0 text-black/40 dark:text-white/40" />
+          <input
+            autoFocus
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder={`Search ${nameOf(other)}'s chat`}
+            className="min-w-0 flex-1 bg-transparent text-[15px] text-[#1D1D1F] outline-none placeholder:text-black/35 dark:text-white dark:placeholder:text-white/35"
+          />
+          <button
+            type="button"
+            onClick={leave}
+            className="rounded-full px-2 py-1 text-[14px] font-medium text-[#007AFF] transition-transform active:scale-95"
+          >
+            Done
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto overscroll-contain p-2">
+          {!term && (
+            <div className="py-10 text-center text-[13px] text-black/40 dark:text-white/40">
+              Type to search this chat.
+            </div>
+          )}
+          {term && results.length === 0 && (
+            <div className="py-10 text-center text-[13px] text-black/40 dark:text-white/40">
+              No messages match &ldquo;{q.trim()}&rdquo;.
+            </div>
+          )}
+          {results.map((m, i) => (
+            <button
+              key={dbId(m)}
+              type="button"
+              onClick={() => onPick(dbId(m))}
+              style={{ animationDelay: `${Math.min(i, 10) * 20}ms` }}
+              className="flex w-full animate-[jatext-fade-in_0.2s_ease-out_both] flex-col items-start gap-0.5 rounded-2xl px-3 py-2.5 text-left transition-transform duration-150 active:scale-[0.98] hover:bg-black/5 dark:hover:bg-white/10"
+            >
+              <span className="text-[12px] font-semibold text-[#007AFF]">
+                {m.sender_id === me ? "You" : nameOf(other)}
+              </span>
+              <span className="line-clamp-2 text-[14px] text-[#1D1D1F] dark:text-white">{m.content}</span>
+              <span className="text-[11px] text-black/40 dark:text-white/40">
+                {dayLabel(m.created_at)} {timeShort(m.created_at)}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

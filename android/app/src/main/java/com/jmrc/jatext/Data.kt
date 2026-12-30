@@ -145,8 +145,20 @@ data class ReportRow(
     val created_at: String,
     val status: String = "open",
     val resolution: String? = null,
+    /** "message" for a reported message, "user" for a reported person. */
+    val kind: String = "message",
+    /** Optional image the reporter attached as evidence. */
+    val attachment_url: String? = null,
     val reporter: PersonRef? = null,
     val reported: PersonRef? = null,
+)
+@Serializable
+data class BlockIdRow(val blocked_id: String)
+/** A blocked person for the Settings list. */
+@Serializable
+data class BlockedRow(
+    val blocked_id: String,
+    val blocked: PersonRef? = null,
 )
 
 @Serializable
@@ -349,6 +361,58 @@ object Repo {
         })
     }
 
+    /** Block a person. Their messages go out of my view, and I cannot send in our shared chats. */
+    suspend fun block(uid: String) {
+        supabase.postgrest.rpc("block_user", buildJsonObject { put("p_user", uid) })
+    }
+
+    suspend fun unblock(uid: String) {
+        supabase.postgrest.rpc("unblock_user", buildJsonObject { put("p_user", uid) })
+    }
+
+    /** True when I have blocked [uid]. */
+    suspend fun isBlocked(uid: String): Boolean =
+        supabase.from("user_blocks").select(Columns.raw("blocked_id")) {
+            filter { eq("blocked_id", uid) }
+        }.decodeList<BlockIdRow>().isNotEmpty()
+
+    /** People I have blocked, newest first. */
+    suspend fun blockedUsers(): List<BlockedRow> =
+        supabase.from("user_blocks").select(
+            Columns.raw("blocked_id, blocked:profiles!blocked_id(full_name, username, email, avatar_url)")
+        ) {
+            order("created_at", Order.DESCENDING)
+        }.decodeList<BlockedRow>()
+
+    /** Report a person. [reason] needs at least 10 words; the database checks it too. */
+    suspend fun reportUser(uid: String, reason: String, attachment: String?) {
+        supabase.postgrest.rpc("report_user", buildJsonObject {
+            put("p_user", uid)
+            put("p_reason", reason)
+            put("p_attachment", attachment)
+        })
+    }
+
+    /** Uploads a report's image to the report-attachments bucket, in my own folder. Returns its public URL. */
+    suspend fun uploadReportImage(uid: String, bytes: ByteArray, mime: String): String {
+        val ext = mime.substringAfter('/', "jpg").filter { it.isLetterOrDigit() }.ifEmpty { "jpg" }
+        val path = "$uid/${java.util.UUID.randomUUID()}.$ext"
+        supabase.storage.from("report-attachments").upload(path, bytes) {
+            contentType = ContentType.parse(mime)
+        }
+        return supabase.storage.from("report-attachments").publicUrl(path)
+    }
+
+    /** Clear chat, for me only: hides every message in the conversation from my side. The chat stays. */
+    suspend fun clearConversation(id: String) {
+        supabase.postgrest.rpc("clear_conversation", buildJsonObject { put("p_conv", id) })
+    }
+
+    /** Delete chat, for me only: I leave the conversation. The other person keeps it. */
+    suspend fun deleteConversation(id: String) {
+        supabase.postgrest.rpc("delete_conversation", buildJsonObject { put("p_conv", id) })
+    }
+
     /** Moderator: announcement for every user's inbox. */
     suspend fun sendAnnouncement(title: String, body: String) {
         supabase.postgrest.rpc("send_announcement", buildJsonObject {
@@ -361,7 +425,7 @@ object Repo {
     suspend fun reports(): List<ReportRow> =
         supabase.from("message_reports").select(
             Columns.raw(
-                "id, content, created_at, status, resolution, " +
+                "id, content, created_at, status, resolution, kind, attachment_url, " +
                     "reporter:profiles!reporter_id(full_name, username, email, avatar_url), " +
                     "reported:profiles!reported_user_id(full_name, username, email, avatar_url)"
             )

@@ -128,8 +128,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val others = rows.filter { it.user_id != uid }.map { it.user_id }.distinct()
             val profMap = Repo.profilesIn(others).associateBy { it.id }
 
+            // Messages I cleared or unsent for me must not show as the preview.
+            val hiddenByMe = runCatching { Repo.hiddenIds() }.getOrDefault(emptyList()).toSet()
             val lastMap = HashMap<String, MessageRow>()
             for (m in msgs) {
+                if (m.id in hiddenByMe) continue
                 val cid = m.conversation_id ?: continue
                 if (!lastMap.containsKey(cid)) lastMap[cid] = m
             }

@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Camera
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.ExitToApp
@@ -549,6 +550,7 @@ fun SettingsDialog(
     var isMod by remember { mutableStateOf(false) }
     var openInbox by remember { mutableStateOf(false) }
     var openReports by remember { mutableStateOf(false) }
+    var openBlocked by remember { mutableStateOf(false) }
     var openAnnounce by remember { mutableStateOf(false) }
     LaunchedEffect(me.id) {
         isMod = runCatching { Repo.isModerator() }.getOrDefault(false)
@@ -785,6 +787,8 @@ fun SettingsDialog(
 
                 Spacer(Modifier.height(18.dp))
                 SettingsActionRow(Icons.Filled.Notifications, "Inbox", dark) { openInbox = true }
+                Spacer(Modifier.height(8.dp))
+                SettingsActionRow(Icons.Filled.Block, "Blocked users", dark) { openBlocked = true }
                 if (isMod) {
                     Spacer(Modifier.height(8.dp))
                     SettingsActionRow(Icons.Filled.Flag, "Reports", dark) { openReports = true }
@@ -823,6 +827,9 @@ fun SettingsDialog(
     }
     if (openReports && isMod) {
         ReportsDialog(dark = dark, onClose = { openReports = false })
+    }
+    if (openBlocked) {
+        BlockedUsersDialog(dark = dark, onClose = { openBlocked = false })
     }
     if (openAnnounce && isMod) {
         AnnouncementDialog(dark = dark, onClose = { openAnnounce = false })

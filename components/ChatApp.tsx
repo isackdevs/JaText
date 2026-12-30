@@ -6,6 +6,7 @@ import { MessageCircle } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import Sidebar from "@/components/Sidebar";
 import ChatWindow from "@/components/ChatWindow";
+import { CONVERSATIONS_CHANGED } from "@/utils/chatActions";
 import type { ChatMessage, Conversation, Profile, UserInfo } from "@/types";
 
 const UNSENT_PREVIEW = "This message was unsended.";
@@ -98,14 +99,14 @@ export default function ChatApp() {
       const loaded: Conversation[] = [];
 
       if (convIds.length > 0) {
-        const [convRes, msgRes, profRes] = await Promise.all([
+        const [convRes, msgRes, profRes, hideRes] = await Promise.all([
           supabase
             .from("conversations")
             .select("id, last_message_at")
             .in("id", convIds),
           supabase
             .from("messages")
-            .select("conversation_id, sender_id, content, created_at, unsent_at")
+            .select("id, conversation_id, sender_id, content, created_at, unsent_at")
             .in("conversation_id", convIds)
             .order("created_at", { ascending: false })
             .limit(500),
@@ -122,17 +123,24 @@ export default function ChatApp() {
                 )
               )
             ),
+          // My own hides only (RLS): what I cleared or unsent for me.
+          supabase.from("message_hides").select("message_id"),
         ]);
 
         const profMap = new Map(
           (profRes.data ?? []).map((p) => [p.id, p])
         );
 
+        // Messages I cleared (or unsent for me) must not show as the preview.
+        const hiddenByMe = new Set(
+          (hideRes.data ?? []).map((h) => h.message_id as string)
+        );
         const lastMap = new Map<
           string,
           { sender_id: string; content: string; created_at: string }
         >();
         for (const m of msgRes.data ?? []) {
+          if (hiddenByMe.has(m.id)) continue;
           if (!lastMap.has(m.conversation_id)) {
             lastMap.set(m.conversation_id, {
               sender_id: m.sender_id,
@@ -369,6 +377,13 @@ export default function ChatApp() {
     [router]
   );
 
+  // Clear, delete (leave), and block changes re-read the list.
+  useEffect(() => {
+    const onChanged = () => void loadAll();
+    window.addEventListener(CONVERSATIONS_CHANGED, onChanged);
+    return () => window.removeEventListener(CONVERSATIONS_CHANGED, onChanged);
+  }, [loadAll]);
+
   const onCreate = useCallback(
     (id: string, profile: Profile) => {
       setConversations((prev) => {
@@ -424,6 +439,10 @@ export default function ChatApp() {
             jumpTo={jumpMessageId ? { id: jumpMessageId, nonce: jumpNonce } : null}
             onBack={() => select(null)}
             onOpenChat={onCreate}
+            onRemoved={(id) => {
+              setConversations((prev) => prev.filter((c) => c.id !== id));
+              select(null);
+            }}
           />
         ) : (
           <EmptyState />
