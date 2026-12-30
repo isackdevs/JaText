@@ -192,7 +192,8 @@ export default function ChatWindow({
     if (!loaded) return;
     const markRead = () => {
       if (document.visibilityState === "visible") {
-        void supabase.rpc("mark_read", { p_conv: conversation.id });
+        // .then() is required: supabase-js builders only send when awaited.
+        supabase.rpc("mark_read", { p_conv: conversation.id }).then(() => {});
       }
     };
     markRead();
