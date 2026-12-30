@@ -1231,7 +1231,7 @@ export default function ChatWindow({
                     className={`select-none whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[15px] leading-snug transition-transform duration-150 [-webkit-touch-callout:none] ${
                       mine
                         ? `bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.30)] ${endGroup ? "rounded-br-sm" : ""}`
-                        : `border border-black/5 bg-white/85 text-[#1D1D1F] shadow-[0_2px_10px_rgba(0,0,0,0.05)] backdrop-blur-md dark:border-white/10 dark:bg-white/10 dark:text-white ${endGroup ? "rounded-bl-sm" : ""}`
+                        : `border border-black/5 bg-white/85 text-[#1D1D1F] shadow-[0_2px_10px_rgba(0,0,0,0.05)] backdrop-blur-md dark:border-white/10 dark:bg-[#1c1f24]/80 dark:text-white ${endGroup ? "rounded-bl-sm" : ""}`
                     } ${m.pending && !m.failed ? "opacity-70" : ""} ${
                       m.failed ? "cursor-pointer ring-1 ring-red-400" : ""
                     } ${pressId === id ? "scale-[0.97]" : ""} ${
@@ -1269,7 +1269,7 @@ export default function ChatWindow({
         {/* Typing indicator */}
         {otherTyping && loaded && (
           <div className="mt-1 flex animate-[jatext-pop-in_0.2s_ease-out] justify-start">
-            <div className="flex items-center gap-1 rounded-2xl rounded-bl-sm border border-black/5 bg-white/85 px-4 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.05)] backdrop-blur-md dark:border-white/10 dark:bg-white/10">
+            <div className="flex items-center gap-1 rounded-2xl rounded-bl-sm border border-black/5 bg-white/85 px-4 py-3 shadow-[0_2px_10px_rgba(0,0,0,0.05)] backdrop-blur-md dark:border-white/10 dark:bg-[#1c1f24]/80">
               {[0, 1, 2].map((i) => (
                 <span
                   key={i}

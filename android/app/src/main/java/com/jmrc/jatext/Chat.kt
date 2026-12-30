@@ -812,7 +812,7 @@ fun ChatScreen(
                                 .then(
                                     if (mine) Modifier.background(BlueBrush)
                                     else Modifier
-                                        .background(if (dark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.85f))
+                                        .background(if (dark) OtherBubbleDark else Color.White.copy(alpha = 0.85f))
                                         .border(1.dp, if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f), shape)
                                 )
                                 .then(if (isSelected || flashId == id) Modifier.border(2.dp, Blue, shape) else Modifier)
@@ -1205,7 +1205,14 @@ fun ChatScreen(
                 if (!sanctionActive && !blockedByMe) Row(
                     Modifier
                         .fillMaxWidth()
-                        .glass(RoundedCornerShape(26.dp), dark, alpha = 0.8f)
+                        // Dark mode: solid black pill, whatever the chat theme. Light mode stays glass.
+                        .then(
+                            if (dark) Modifier
+                                .clip(RoundedCornerShape(26.dp))
+                                .background(Color.Black, RoundedCornerShape(26.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(26.dp))
+                            else Modifier.glass(RoundedCornerShape(26.dp), dark, alpha = 0.8f)
+                        )
                         .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
@@ -1638,7 +1645,7 @@ private fun TypingBubble(dark: Boolean) {
     Row(
         Modifier
             .clip(RoundedCornerShape(18.dp, 18.dp, 18.dp, 4.dp))
-            .background(if (dark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.85f))
+            .background(if (dark) OtherBubbleDark else Color.White.copy(alpha = 0.85f))
             .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
