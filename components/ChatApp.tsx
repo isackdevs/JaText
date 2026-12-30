@@ -79,7 +79,8 @@ export default function ChatApp() {
     }
     meId.current = user.id;
     // Opening the app means I have received everything waiting for me.
-    void supabase.rpc("mark_delivered", { p_conv: null });
+    // supabase-js builders only send when awaited or .then()ed; `void` alone never sends.
+    supabase.rpc("mark_delivered", { p_conv: null }).then(() => {});
 
       // Own profile (with a fallback for users created before the trigger).
       let { data: profile } = await supabase
@@ -315,7 +316,7 @@ export default function ChatApp() {
           const m = payload.new as ChatMessage;
           // Someone else's message reached this device: mark it delivered for them.
           if (m.sender_id !== meId.current && m.conversation_id) {
-            void supabase.rpc("mark_delivered", { p_conv: m.conversation_id });
+            supabase.rpc("mark_delivered", { p_conv: m.conversation_id }).then(() => {});
           }
           // A chat I had deleted comes back when someone writes to it: reload the list.
           if (!m.conversation_id || !knownIds.current.has(m.conversation_id)) {
