@@ -1,8 +1,16 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { Search, Settings, SquarePen } from "lucide-react";
+import {
+  CircleDashed,
+  Image as ImageIcon,
+  MessageSquareText,
+  Phone,
+  Search,
+  SquarePen,
+  Users,
+} from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import Avatar from "@/components/Avatar";
 import PeopleModal from "@/components/PeopleModal";
@@ -53,8 +61,35 @@ export default function Sidebar({
   };
 
   return (
+    <>
+    {/* Desktop icon rail, left of the chat list. Chats is live; the rest are placeholders. */}
+    <nav className="hidden w-[68px] shrink-0 flex-col items-center gap-2 border-r border-white/70 bg-white/65 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-[max(2.75rem,env(safe-area-inset-top))] shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#101216]/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_8px_32px_rgba(0,0,0,0.45)] md:flex">
+      <RailButton label="Chats" icon={<MessageSquareText size={20} />} active />
+      <RailButton label="Calls" icon={<Phone size={20} />} soon />
+      <RailButton label="Communities" icon={<CircleDashed size={20} />} soon />
+      <RailButton label="People" icon={<Users size={20} />} soon />
+      <div className="my-1.5 h-px w-7 bg-black/10 dark:bg-white/10" />
+      <RailButton label="Media" icon={<ImageIcon size={20} />} soon />
+      <div className="mt-auto" />
+      {/* Profile picture: opens Settings. Carries the unread glow from the old footer. */}
+      <button
+        type="button"
+        onClick={() => setShowSettings(true)}
+        title="Settings"
+        className="relative flex h-11 w-11 items-center justify-center rounded-full transition-transform duration-150 active:scale-95"
+      >
+        <Avatar src={user.avatar_url} name={user.full_name} size={36} />
+        <span
+          aria-hidden
+          className={`pointer-events-none absolute right-0.5 top-0.5 h-2.5 w-2.5 rounded-full bg-red-500 shadow-[0_0_0_2px_rgba(255,255,255,0.9),0_0_8px_3px_rgba(239,68,68,0.65)] transition-[transform,opacity] duration-200 ease-out dark:shadow-[0_0_0_2px_#101216,0_0_8px_3px_rgba(239,68,68,0.65)] ${
+            inboxUnread > 0 ? "scale-100 opacity-100" : "scale-0 opacity-0"
+          }`}
+        />
+      </button>
+    </nav>
+
     <aside
-      className={`${mobileVisible ? "flex" : "hidden md:flex"} w-full shrink-0 flex-col border-r border-white/70 bg-white/65 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#101216]/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_8px_32px_rgba(0,0,0,0.45)] md:w-[330px]`}
+      className={`${mobileVisible ? "flex" : "hidden md:flex"} w-full shrink-0 flex-col border-r border-white/70 bg-white/65 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#101216]/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_8px_32px_rgba(0,0,0,0.45)] md:w-[360px]`}
     >
       <div className="flex items-center gap-2 px-3.5 pb-2 pt-[max(2.75rem,env(safe-area-inset-top))]">
         <div className="relative flex-1">
@@ -138,38 +173,6 @@ export default function Sidebar({
         )}
       </div>
 
-      <div className="flex items-center gap-2.5 border-t border-black/5 px-3.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-2.5 dark:border-white/10">
-        <button
-          onClick={() => setShowSettings(true)}
-          title="Settings"
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-2xl p-1 text-left transition-colors hover:bg-black/5 dark:hover:bg-white/10"
-        >
-          <Avatar src={user.avatar_url} name={user.full_name} size={30} />
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[13px] font-medium">
-              {user.full_name}
-            </div>
-            <div className="truncate text-[11px] text-black/40 dark:text-white/40">
-              {handle(user)}
-            </div>
-          </div>
-        </button>
-        <button
-          onClick={() => setShowSettings(true)}
-          title="Settings"
-          className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-black/50 transition-colors hover:bg-black/5 dark:text-white/50 dark:hover:bg-white/10"
-        >
-          <Settings size={16} />
-          {/* Red glow while the inbox has unread items; animates in and out. */}
-          <span
-            aria-hidden
-            className={`pointer-events-none absolute right-0.5 top-0.5 h-2.5 w-2.5 rounded-full bg-red-500 shadow-[0_0_0_2px_rgba(255,255,255,0.9),0_0_8px_3px_rgba(239,68,68,0.65)] transition-[transform,opacity] duration-200 ease-out dark:shadow-[0_0_0_2px_#101216,0_0_8px_3px_rgba(239,68,68,0.65)] ${
-              inboxUnread > 0 ? "scale-100 opacity-100" : "scale-0 opacity-0"
-            }`}
-          />
-        </button>
-      </div>
-
       {showPeople && (
         <PeopleModal
           myId={user.id}
@@ -188,5 +191,37 @@ export default function Sidebar({
         />
       )}
     </aside>
+    </>
+  );
+}
+
+/** One icon in the desktop rail. Placeholders show "coming soon" and do nothing yet. */
+function RailButton({
+  label,
+  icon,
+  active = false,
+  soon = false,
+}: {
+  label: string;
+  icon: ReactNode;
+  active?: boolean;
+  soon?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      title={soon ? `${label} (coming soon)` : label}
+      aria-label={label}
+      aria-current={active ? "page" : undefined}
+      className={`flex h-11 w-11 items-center justify-center rounded-full transition-[transform,background-color,color] duration-150 active:scale-95 ${
+        active
+          ? "bg-black/5 text-[#1D1D1F] dark:bg-white/10 dark:text-white"
+          : soon
+            ? "text-black/30 dark:text-white/30"
+            : "text-black/60 hover:bg-black/5 dark:text-white/60 dark:hover:bg-white/10"
+      }`}
+    >
+      {icon}
+    </button>
   );
 }
