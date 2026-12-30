@@ -107,7 +107,7 @@ private fun pressScale(src: MutableInteractionSource): Float {
 
 /** Pill-shaped button that scales on press. */
 @Composable
-private fun PillButton(
+internal fun PillButton(
     label: String,
     textColor: Color,
     fill: Color,
@@ -138,7 +138,7 @@ private fun PillButton(
 
 /** Any tappable block that scales on press (search results, menu rows). */
 @Composable
-private fun PressBox(modifier: Modifier, onClick: () -> Unit, content: @Composable () -> Unit) {
+internal fun PressBox(modifier: Modifier, onClick: () -> Unit, content: @Composable () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val scale = pressScale(src)
     val indication = LocalIndication.current

@@ -1147,3 +1147,54 @@ begin
     alter publication supabase_realtime add table public.conversations;
   end if;
 end $$;
+
+-- Chat themes: one theme per chat, shown the same on both sides.
+-- Album images go to the public chat-themes bucket, in the uploader's own folder.
+alter table public.conversations
+  add column if not exists theme_key text not null default 'default',
+  add column if not exists theme_url text;
+
+alter table public.conversations drop constraint if exists conversations_theme_key_check;
+alter table public.conversations add constraint conversations_theme_key_check
+  check (theme_key in ('default', 'meadow', 'space', 'cat_collage', 'raining_cats', 'cotton_candy', 'custom'));
+
+insert into storage.buckets (id, name, public)
+values ('chat-themes', 'chat-themes', true)
+on conflict (id) do nothing;
+
+drop policy if exists "chat_themes_read" on storage.objects;
+create policy "chat_themes_read" on storage.objects
+  for select using (bucket_id = 'chat-themes');
+drop policy if exists "chat_themes_write" on storage.objects;
+create policy "chat_themes_write" on storage.objects
+  for insert with check (
+    bucket_id = 'chat-themes'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+create or replace function public.set_chat_theme(p_conv uuid, p_key text, p_url text default null)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then raise exception 'Sign in first'; end if;
+  if not public.is_participant(p_conv) then raise exception 'Not allowed'; end if;
+  if p_key not in ('default', 'meadow', 'space', 'cat_collage', 'raining_cats', 'cotton_candy', 'custom') then
+    raise exception 'Unknown chat theme';
+  end if;
+  if p_key = 'custom' then
+    -- Only an image I uploaded myself can be my album theme.
+    if p_url is null or position('/storage/v1/object/public/chat-themes/' || auth.uid()::text || '/' in p_url) = 0 then
+      raise exception 'Pick an image from your album';
+    end if;
+    update public.conversations set theme_key = 'custom', theme_url = p_url where id = p_conv;
+  else
+    update public.conversations set theme_key = p_key, theme_url = null where id = p_conv;
+  end if;
+end;
+$$;
+
+revoke all on function public.set_chat_theme(uuid, text, text) from public, anon;
+grant execute on function public.set_chat_theme(uuid, text, text) to authenticated;

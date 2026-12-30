@@ -14,7 +14,9 @@ import io.github.jan.supabase.storage.Storage
 import io.github.jan.supabase.storage.storage
 import io.ktor.http.ContentType
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -67,7 +69,13 @@ data class ParticipantRow(
 )
 
 @Serializable
-data class ConversationRow(val id: String, val last_message_at: String)
+data class ConversationRow(
+    val id: String,
+    val last_message_at: String,
+    /** Chat theme shared by both people. */
+    val theme_key: String = "default",
+    val theme_url: String? = null,
+)
 
 @Serializable
 data class MessageRow(
@@ -406,6 +414,25 @@ object Repo {
             contentType = ContentType.parse(mime)
         }
         return supabase.storage.from("report-attachments").publicUrl(path)
+    }
+
+    /** Sets the chat theme for both people. [url] is set only for an album image. */
+    suspend fun setChatTheme(convId: String, key: String, url: String?) {
+        supabase.postgrest.rpc("set_chat_theme", buildJsonObject {
+            put("p_conv", convId)
+            put("p_key", key)
+            put("p_url", url?.let { JsonPrimitive(it) } ?: JsonNull)
+        })
+    }
+
+    /** Uploads an album image for a chat theme, in my own folder. Returns its public URL. */
+    suspend fun uploadChatTheme(uid: String, bytes: ByteArray, mime: String): String {
+        val ext = mime.substringAfter('/', "jpg").filter { it.isLetterOrDigit() }.ifEmpty { "jpg" }
+        val path = "$uid/${java.util.UUID.randomUUID()}.$ext"
+        supabase.storage.from("chat-themes").upload(path, bytes) {
+            contentType = ContentType.parse(mime)
+        }
+        return supabase.storage.from("chat-themes").publicUrl(path)
     }
 
     /** Clear chat, for me only: hides every message in the conversation from my side. The chat stays. */
