@@ -1121,6 +1121,7 @@ export default function ChatWindow({
                 src={other.avatar_url}
                 name={nameOf(other)}
                 size={44}
+                presenceId={other.id}
                 className="ring-[3px] ring-white/80 dark:ring-white/15"
               />
             </button>

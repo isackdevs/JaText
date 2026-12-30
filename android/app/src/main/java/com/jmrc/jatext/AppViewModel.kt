@@ -239,6 +239,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             // Opening the app means everything waiting for me has reached this device.
             runCatching { Repo.markDelivered(null) }
+            // Presence: online while the app is open, offline when it leaves the foreground.
+            launch { PresenceControl.run(uid) }
             ch.subscribe()
         }
     }

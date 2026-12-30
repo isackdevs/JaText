@@ -1012,7 +1012,7 @@ fun ChatScreen(
             }
             Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.clip(CircleShape).clickable { showProfile = true }) {
-                    Avatar(url = other.avatar_url, name = otherName, size = 44)
+                    PresenceAvatar(url = other.avatar_url, name = otherName, size = 44, userId = other.id)
                 }
                 Row(
                     Modifier

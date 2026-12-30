@@ -138,6 +138,7 @@ export default function Sidebar({
                 src={c.other.avatar_url}
                 name={displayName(c.other)}
                 size={40}
+                presenceId={c.other.id}
                 className={active ? "ring-2 ring-white/60" : ""}
               />
               <div className="min-w-0 flex-1">
