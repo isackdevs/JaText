@@ -1065,7 +1065,7 @@ export default function ChatWindow({
             <button
               onClick={() => setShowProfile(true)}
               title="View profile"
-              className="z-10 -mt-2.5 flex items-center gap-1 rounded-full border border-black/5 bg-white/85 px-3 py-1 shadow-[0_4px_16px_rgba(0,0,0,0.10)] backdrop-blur-xl transition-transform duration-150 hover:scale-[1.03] active:scale-95 dark:border-white/10 dark:bg-[#1c1f24]/95"
+              className="z-10 -mt-2.5 flex items-center gap-1 rounded-full border border-black/5 bg-black text-white px-3 py-1 shadow-[0_4px_16px_rgba(0,0,0,0.10)] backdrop-blur-xl transition-transform duration-150 hover:scale-[1.03] active:scale-95 dark:border-white/10 dark:bg-black"
             >
               <span
                 title={handle(other)}
@@ -1184,8 +1184,8 @@ export default function ChatWindow({
                       }
                       className={`mb-1 rounded-xl border-l-2 px-2.5 py-1 text-[12px] leading-snug transition-colors ${
                         mine
-                          ? "ml-auto border-white/70 bg-black/10 text-black/60 dark:bg-white/15 dark:text-white/80"
-                          : "border-[#007AFF] bg-black/5 text-black/60 dark:bg-white/10 dark:text-white/70"
+                          ? "ml-auto border-white/70 bg-black text-white/85"
+                          : "border-[#007AFF] bg-black text-white/85"
                       } ${quoted && !quoteGone ? "cursor-pointer active:opacity-70" : ""}`}
                     >
                       {quoteGone || !quoted ? (
