@@ -927,6 +927,32 @@ fun ChatScreen(
                                                     Icon(Icons.Filled.Star, contentDescription = "Starred", tint = meta, modifier = Modifier.size(11.dp))
                                                     Spacer(Modifier.width(3.dp))
                                                 }
+                                                // Each of my messages gets its own tick: grey when the other person has it,
+                                                // bright when they have read it. Nothing shows until the device has the message.
+                                                val tickMs = parseMs(b.createdAt)
+                                                val tick: String? = when {
+                                                    !mine || b.pending || b.failed || b.unsent || tickMs <= 0L -> null
+                                                    otherMarks.read > 0L && otherMarks.read >= tickMs -> "read"
+                                                    otherMarks.delivered > 0L && otherMarks.delivered >= tickMs -> "delivered"
+                                                    else -> null
+                                                }
+                                                AnimatedContent(
+                                                    targetState = tick,
+                                                    transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) },
+                                                    label = "bubbleTick",
+                                                ) { t ->
+                                                    if (t != null) {
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            Icon(
+                                                                Icons.Filled.DoneAll,
+                                                                contentDescription = if (t == "read") "Read" else "Delivered",
+                                                                tint = if (t == "read") Color(0xFFB5F0FF) else Color.White.copy(alpha = 0.7f),
+                                                                modifier = Modifier.size(13.dp),
+                                                            )
+                                                            Spacer(Modifier.width(3.dp))
+                                                        }
+                                                    }
+                                                }
                                                 Text(timeText(parseMs(b.createdAt)), fontSize = 11.sp, color = meta)
                                             }
                                         }

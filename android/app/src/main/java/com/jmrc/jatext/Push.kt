@@ -68,6 +68,11 @@ object Push {
         }
     }
 
+    /** A push reached this device: the message is Delivered for its sender. */
+    fun markDelivered(conversationId: String) {
+        scope.launch { runCatching { Repo.markDelivered(conversationId) } }
+    }
+
     /** FCM rotated the token. Store the new one if someone is signed in. */
     fun onNewToken(token: String) {
         scope.launch {
