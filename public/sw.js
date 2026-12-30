@@ -80,3 +80,41 @@ self.addEventListener("fetch", (event) => {
   // Everything else (icons, images): network first, cache fallback offline.
   event.respondWith(networkFirst(request).catch(() => Response.error()));
 });
+
+// Web Push. The notify function sends an empty push, so the text here is generic.
+// If a JSON payload ever arrives ({ title, body, url }), it is used instead.
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch (err) {
+    data = {};
+  }
+  const title = data.title || "JaText";
+  const options = {
+    body: data.body || "New message",
+    icon: "/icon-192.png",
+    badge: "/icon-192.png",
+    tag: "jatext-message",
+    renotify: true,
+    data: { url: data.url || "/" },
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = (event.notification.data && event.notification.data.url) || "/";
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const client of windows) {
+        if (new URL(client.url).origin === self.location.origin && "focus" in client) {
+          await client.focus();
+          return;
+        }
+      }
+      await self.clients.openWindow(target);
+    })()
+  );
+});

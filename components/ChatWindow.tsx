@@ -44,6 +44,7 @@ import {
   notifyConversationsChanged,
 } from "@/utils/chatActions";
 import { dayLabel, handle, startOfLocal, timeShort } from "@/utils/format";
+import { notifyMessage } from "@/components/push";
 import type { ChatMessage, Conversation, UserInfo } from "@/types";
 
 const THIRTY_MIN = 30 * 60 * 1000;
@@ -689,6 +690,7 @@ export default function ChatWindow({
       }
 
       const row = data as ChatMessage;
+      notifyMessage(supabase, row.id);
       setMessages((prev) => {
         // The realtime echo may have landed before the REST response. If so,
         // drop the optimistic copy and keep the echo.
@@ -720,15 +722,21 @@ export default function ChatWindow({
   };
 
   const forwardTo = async (convId: string, content: string) => {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("messages")
       .insert({
         conversation_id: convId,
         sender_id: user.id,
         content,
         is_forwarded: true,
-      });
-    if (error) console.error("Forward failed:", error.message);
+      })
+      .select("id")
+      .single();
+    if (error) {
+      console.error("Forward failed:", error.message);
+      return;
+    }
+    notifyMessage(supabase, (data as { id: string }).id);
   };
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {

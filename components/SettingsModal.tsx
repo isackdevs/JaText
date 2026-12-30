@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { Ban, Camera, ChevronRight, Flag, Image as ImageIcon, Inbox, LogOut, Megaphone, Star } from "lucide-react";
+import { Ban, Bell, Camera, ChevronRight, Flag, Image as ImageIcon, Inbox, LogOut, Megaphone, Star } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import Avatar from "@/components/Avatar";
 import GlassModal from "@/components/GlassModal";
@@ -11,6 +11,7 @@ import InboxModal from "@/components/InboxModal";
 import ReportsModal from "@/components/ReportsModal";
 import AnnouncementModal from "@/components/AnnouncementModal";
 import BlockedUsersModal from "@/components/BlockedUsersModal";
+import { disablePush, enablePush, pushActive, pushSupported } from "@/components/push";
 import { applyTheme, readThemePref, THEME_KEY } from "@/utils/theme";
 import { loadStarred } from "@/utils/starred";
 import type { Conversation, ThemePref, UserInfo } from "@/types";
@@ -415,6 +416,7 @@ export default function SettingsModal({
           <div className="flex flex-col gap-2">
             <SettingsRow icon={<Inbox size={15} className="text-[#007AFF]" />} label="Inbox" onClick={() => setShowInbox(true)} />
             <SettingsRow icon={<Ban size={15} className="text-[#007AFF]" />} label="Blocked users" onClick={() => setShowBlocked(true)} />
+            <PushRow />
             {isMod && (
               <>
                 <SettingsRow icon={<Flag size={15} className="text-[#007AFF]" />} label="Reports" onClick={() => setShowReports(true)} />
@@ -456,6 +458,52 @@ export default function SettingsModal({
       {showReports && isMod && <ReportsModal onClose={() => setShowReports(false)} />}
       {showAnnounce && isMod && <AnnouncementModal onClose={() => setShowAnnounce(false)} />}
     </GlassModal>
+  );
+}
+
+// Turns this browser's push notifications on or off. Hidden where the browser can't do push (e.g. iOS Safari outside an installed app).
+function PushRow() {
+  const supabase = useMemo(() => createClient(), []);
+  const [supported, setSupported] = useState(false);
+  const [on, setOn] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    setSupported(pushSupported());
+    void pushActive().then(setOn);
+  }, []);
+
+  if (!supported) return null;
+
+  const toggle = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (on) {
+        await disablePush(supabase);
+        setOn(false);
+      } else {
+        setOn(await enablePush(supabase));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <button
+      onClick={toggle}
+      disabled={busy}
+      className="flex h-11 w-full items-center justify-between rounded-full bg-black/5 px-4 text-[14px] font-medium text-[#1D1D1F] transition-all duration-150 hover:scale-[1.01] active:scale-95 disabled:opacity-60 dark:bg-white/10 dark:text-white"
+    >
+      <span className="flex items-center gap-2">
+        <Bell size={15} className="text-[#007AFF]" />
+        Notifications
+      </span>
+      <span className={`text-[13px] ${on ? "text-[#31D158]" : "text-black/45 dark:text-white/45"}`}>
+        {on ? "On" : "Off"}
+      </span>
+    </button>
   );
 }
 
