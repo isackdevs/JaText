@@ -1253,3 +1253,72 @@ begin
     alter publication supabase_realtime add table public.conversation_participants;
   end if;
 end $$;
+
+-- Push notifications -------------------------------------------------------
+-- One row per device endpoint: a Web Push subscription (web) or an FCM token
+-- (android). Rows are written only through the RPCs below, so a device can
+-- only register for the signed-in user. The notify edge function reads them
+-- with the service role.
+create table if not exists public.push_subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  platform text not null check (platform in ('web', 'android')),
+  endpoint text not null unique,
+  p256dh text,
+  auth text,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists push_subscriptions_user_idx on public.push_subscriptions (user_id);
+
+alter table public.push_subscriptions enable row level security;
+
+drop policy if exists "push_select_own" on public.push_subscriptions;
+create policy "push_select_own" on public.push_subscriptions
+  for select using (auth.uid() = user_id);
+
+drop policy if exists "push_delete_own" on public.push_subscriptions;
+create policy "push_delete_own" on public.push_subscriptions
+  for delete using (auth.uid() = user_id);
+
+create or replace function public.register_push_endpoint(
+  p_platform text,
+  p_endpoint text,
+  p_p256dh text default null,
+  p_auth text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then raise exception 'Sign in first'; end if;
+  if p_platform not in ('web', 'android') then raise exception 'Unknown platform'; end if;
+  if p_endpoint is null or length(p_endpoint) = 0 or length(p_endpoint) > 4096 then
+    raise exception 'Bad endpoint';
+  end if;
+  -- A device can change hands between accounts: the newest sign-in owns it.
+  delete from public.push_subscriptions where endpoint = p_endpoint;
+  insert into public.push_subscriptions (user_id, platform, endpoint, p256dh, auth)
+  values (auth.uid(), p_platform, p_endpoint, p_p256dh, p_auth);
+end;
+$$;
+
+create or replace function public.unregister_push_endpoint(p_endpoint text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then raise exception 'Sign in first'; end if;
+  delete from public.push_subscriptions
+  where endpoint = p_endpoint and user_id = auth.uid();
+end;
+$$;
+
+revoke all on function public.register_push_endpoint(text, text, text, text) from public, anon;
+grant execute on function public.register_push_endpoint(text, text, text, text) to authenticated;
+revoke all on function public.unregister_push_endpoint(text) from public, anon;
+grant execute on function public.unregister_push_endpoint(text) to authenticated;
