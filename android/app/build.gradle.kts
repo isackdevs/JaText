@@ -75,6 +75,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
     implementation("androidx.browser:browser:1.8.0")
+    // ComponentActivity.registerForActivityResult (notification prompt) needs fragment >= 1.3.0; lint enforces it.
+    implementation("androidx.fragment:fragment:1.8.5")
     implementation("io.coil-kt:coil-compose:2.7.0")
 
     implementation(platform("io.github.jan-tennert.supabase:bom:3.9.0"))
