@@ -55,6 +55,12 @@ private const val CHAT_THEME_IMAGE_MAX_BYTES = 8 * 1024 * 1024
 private val ThemeError = Color(0xFFFF3B30)
 
 /**
+ * The other person's bubble in dark mode. A dark glass tint, so white text stays readable
+ * over a light chat theme. Translucent white made the text vanish on white wallpapers.
+ */
+internal val OtherBubbleDark = Color(0xFF1C1F24).copy(alpha = 0.82f)
+
+/**
  * A chat's theme. [key] is the database key. [url] is the saved album image.
  * [uri] is an album image picked on this phone that is not saved yet.
  */
