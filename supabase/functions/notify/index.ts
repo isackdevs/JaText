@@ -246,7 +246,13 @@ async function fcmAccessToken(sa: { client_email: string; private_key: string })
 
 // Data-only message: the app builds the notification itself (sender name, tap to open)
 // and marks the message Delivered as soon as it arrives, even when the app is closed.
-async function sendFcm(token: string, title: string, body: string, conversationId: string): Promise<SendResult> {
+async function sendFcm(
+  token: string,
+  title: string,
+  body: string,
+  conversationId: string,
+  icon: string,
+): Promise<SendResult> {
   if (!FCM_SA_JSON) return { status: 0, detail: "FCM_SERVICE_ACCOUNT secret is not set" };
   const sa = JSON.parse(FCM_SA_JSON);
   const access = await fcmAccessToken(sa);
@@ -256,7 +262,8 @@ async function sendFcm(token: string, title: string, body: string, conversationI
     body: JSON.stringify({
       message: {
         token,
-        data: { title, body, conversation_id: conversationId },
+        // icon is the sender's avatar URL (may be empty). The app loads it into the notification.
+        data: { title, body, conversation_id: conversationId, ...(icon ? { icon } : {}) },
         android: { priority: "HIGH" },
       },
     }),
@@ -356,7 +363,7 @@ Deno.serve(async (req) => {
         try {
           const r =
             s.platform === "android"
-              ? await sendFcm(s.endpoint, title, body, conversationId)
+              ? await sendFcm(s.endpoint, title, body, conversationId, senderIcon)
               : await sendWebPush(s.endpoint, s.p256dh, s.auth, webPayload);
           results.push({ platform: s.platform, status: r.status, detail: r.detail });
           if (r.status === 404 || r.status === 410) {
