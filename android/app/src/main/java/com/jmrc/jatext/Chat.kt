@@ -67,6 +67,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Forward
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Reply
 import androidx.compose.material.icons.filled.Star
@@ -255,6 +256,12 @@ fun ChatScreen(
     var actionsOpen by remember(conv.id) { mutableStateOf(false) }
     var searchOpen by remember(conv.id) { mutableStateOf(false) }
     var reportOpen by remember(conv.id) { mutableStateOf(false) }
+    // Chat theme pop-up. themePick is the selection while it is open (null = saved theme).
+    var themeOpen by remember(conv.id) { mutableStateOf(false) }
+    var themePick by remember(conv.id) { mutableStateOf<ThemePick?>(null) }
+    val liveConv = vm.convs.firstOrNull { it.id == conv.id } ?: conv
+    val savedTheme = ThemePick(liveConv.themeKey, liveConv.themeUrl)
+    val shownTheme = themePick ?: savedTheme
     var wipe by remember(conv.id) { mutableStateOf<Wipe?>(null) }
     var wipeStage by remember(conv.id) { mutableIntStateOf(1) }
     var blockedByMe by remember(conv.id) { mutableStateOf(false) }
@@ -691,6 +698,8 @@ fun ChatScreen(
     }
 
     Box(Modifier.fillMaxSize().imePadding()) {
+        // Chat theme image, behind everything. Empty for the default theme.
+        ChatBackground(themeModel(shownTheme))
         LazyColumn(
             state = listState,
             reverseLayout = true,
@@ -965,7 +974,16 @@ fun ChatScreen(
                         selected.clear()
                     },
                 ),
-                ChatMenuItem(label = "Chat theme", icon = Icons.Filled.Info, soon = true, danger = false, run = {}),
+                ChatMenuItem(
+                    label = "Chat theme",
+                    icon = Icons.Filled.Palette,
+                    soon = false,
+                    danger = false,
+                    run = {
+                        actionsOpen = false
+                        themeOpen = true
+                    },
+                ),
                 ChatMenuItem(label = "Chat bubble", icon = Icons.Filled.Info, soon = true, danger = false, run = {}),
                 ChatMenuItem(
                     label = "Close chat",
@@ -1414,6 +1432,21 @@ fun ChatScreen(
             dark = dark,
             onPick = { id -> jumpToMessage(id) },
             onClose = { searchOpen = false },
+        )
+    }
+    if (themeOpen) {
+        ChatThemeDialog(
+            conversationId = conv.id,
+            userId = me.id,
+            dark = dark,
+            saved = savedTheme,
+            pick = shownTheme,
+            onPick = { themePick = it },
+            onSaved = { key, url -> vm.applyTheme(conv.id, key, url) },
+            onClose = {
+                themeOpen = false
+                themePick = null
+            },
         )
     }
     if (reportOpen) {

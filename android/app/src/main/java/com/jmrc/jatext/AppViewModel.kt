@@ -28,6 +28,10 @@ data class ConvUi(
     val lastAt: String,
     val other: ProfileRow,
     val last: MessageRow?,
+    /** Chat theme key ("default", a preset key, or "custom"). */
+    val themeKey: String = "default",
+    /** Saved album image for a custom theme. */
+    val themeUrl: String? = null,
 )
 
 enum class AuthState { Loading, SignedOut, SignedIn }
@@ -144,10 +148,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val otherRow = rows.firstOrNull { it.conversation_id == id && it.user_id != uid } ?: continue
                 val other = profMap[otherRow.user_id] ?: ProfileRow(id = otherRow.user_id)
                 val last = lastMap[id]
-                val lastAt = convRows.firstOrNull { it.id == id }?.last_message_at
+                val convRow = convRows.firstOrNull { it.id == id }
+                val lastAt = convRow?.last_message_at
                     ?: last?.created_at
                     ?: java.time.OffsetDateTime.now().toString()
-                loaded += ConvUi(id = id, lastAt = lastAt, other = other, last = last)
+                loaded += ConvUi(
+                    id = id,
+                    lastAt = lastAt,
+                    other = other,
+                    last = last,
+                    themeKey = convRow?.theme_key ?: "default",
+                    themeUrl = convRow?.theme_url,
+                )
             }
             loaded.sortByDescending { parseMs(it.lastAt) }
         }
@@ -193,6 +205,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val announcements = ch.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
                 table = "announcements"
             }
+            val themes = ch.postgresChangeFlow<PostgresAction.Update>(schema = "public") {
+                table = "conversations"
+            }
             launch {
                 inserts.collect { action ->
                     val m = action.decodeRecord<MessageRow>()
@@ -210,11 +225,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             launch {
                 notices.collect { InboxState.refresh() }
             }
+            // A theme set by either person updates the list and the open chat live.
+            launch {
+                themes.collect { action ->
+                    val c = action.decodeRecord<ConversationRow>()
+                    applyTheme(c.id, c.theme_key, c.theme_url)
+                }
+            }
             launch {
                 announcements.collect { InboxState.refresh() }
             }
             ch.subscribe()
         }
+    }
+
+    /** Shows a chat's theme in the list and in the open chat. */
+    fun applyTheme(convId: String, key: String, url: String?) {
+        val idx = convs.indexOfFirst { it.id == convId }
+        if (idx >= 0) convs[idx] = convs[idx].copy(themeKey = key, themeUrl = url)
     }
 
     private fun onIncomingMessage(m: MessageRow) {

@@ -32,6 +32,9 @@ export interface Conversation {
   last_message_at: string;
   other: Profile;
   lastMessage: LastMessage | null;
+  /** Chat theme shared by both people. Missing means the default theme. */
+  theme_key?: string;
+  theme_url?: string | null;
 }
 
 export interface ChatMessage {

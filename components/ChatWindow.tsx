@@ -30,6 +30,8 @@ import {
   Eraser,
 } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
+import ChatThemeModal from "@/components/ChatThemeModal";
+import { isChatThemeKey, themeBackground, useIsWide, type ChatThemeKey, type ThemePick } from "@/utils/chatThemes";
 import Avatar from "@/components/Avatar";
 import PeopleModal from "@/components/PeopleModal";
 import ProfileModal from "@/components/ProfileModal";
@@ -94,6 +96,7 @@ export default function ChatWindow({
   onBack,
   onOpenChat,
   onRemoved,
+  onThemeChanged,
 }: {
   user: UserInfo;
   conversation: Conversation;
@@ -104,6 +107,8 @@ export default function ChatWindow({
   onOpenChat: (id: string, profile: Conversation["other"]) => void;
   /** Called after this chat is deleted, so the parent can leave it. */
   onRemoved: (id: string) => void;
+  /** Called after this chat's theme is saved, so the list and the chat stay in step. */
+  onThemeChanged: (id: string, key: ChatThemeKey, url: string | null) => void;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -137,6 +142,14 @@ export default function ChatWindow({
   const moreRef = useRef<HTMLButtonElement>(null);
   const [actionsLeaving, setActionsLeaving] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  // Chat theme pop-up. themePick is the selection while it is open (null = saved theme).
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [themePick, setThemePick] = useState<ThemePick | null>(null);
+  const wide = useIsWide();
+  const savedKey = isChatThemeKey(conversation.theme_key) ? conversation.theme_key : "default";
+  const savedTheme: ThemePick = { key: savedKey, url: conversation.theme_url ?? null };
+  const shownTheme = themePick ?? savedTheme;
+  const chatBg = themeBackground(shownTheme.key, shownTheme.url, wide, shownTheme.preview);
   const [reportOpen, setReportOpen] = useState(false);
   const [confirmAct, setConfirmAct] = useState<{ kind: "clear" | "delete"; stage: 1 | 2 } | null>(null);
   const [blockedByMe, setBlockedByMe] = useState(false);
@@ -970,7 +983,7 @@ export default function ChatWindow({
     { key: "info", label: "Contact info", icon: <UserRound size={16} />, run: () => { closeActions(); setShowProfile(true); } },
     { key: "search", label: "Search", icon: <Search size={16} />, run: () => { closeActions(); setSearchOpen(true); } },
     { key: "select", label: "Select messages", icon: <CheckSquare size={16} />, run: () => { closeActions(); setSelectMode(true); setSelected(new Set()); } },
-    { key: "theme", label: "Chat theme", soon: true, run: () => {} },
+    { key: "theme", label: "Chat theme", run: () => { closeActions(); setThemeOpen(true); } },
     { key: "bubble", label: "Chat bubble", soon: true, run: () => {} },
     { key: "close", label: "Close chat", icon: <X size={16} />, run: () => { closeActions(); goBack(); } },
     { key: "report", label: "Report", icon: <Flag size={16} />, run: () => { closeActions(); setReportOpen(true); } },
@@ -998,6 +1011,15 @@ export default function ChatWindow({
           : "animate-[jatext-slide-in-right_0.3s_cubic-bezier(0.22,1,0.36,1)]"
       }`}
     >
+      {/* Chat theme background. Re-keyed so each new theme fades in. */}
+      {chatBg && (
+        <div
+          key={chatBg}
+          aria-hidden
+          className="pointer-events-none absolute inset-0 z-0 animate-[jatext-fade-in_0.3s_ease-out] bg-cover bg-center"
+          style={{ backgroundImage: `url("${chatBg}")` }}
+        />
+      )}
       {/* Centered floating contact pill (iMessage style) */}
       <header className="absolute inset-x-0 top-[max(2.5rem,env(safe-area-inset-top))] z-20 px-3">
         <div className="relative mx-auto flex max-w-2xl justify-center">
@@ -1669,6 +1691,21 @@ export default function ChatWindow({
             Cancel
           </button>
         </Sheet>
+      )}
+
+      {themeOpen && (
+        <ChatThemeModal
+          conversationId={conversation.id}
+          userId={user.id}
+          current={savedTheme}
+          pick={shownTheme}
+          onPick={(p) => setThemePick(p)}
+          onSaved={(key, url) => onThemeChanged(conversation.id, key, url)}
+          onClose={() => {
+            setThemeOpen(false);
+            setThemePick(null);
+          }}
+        />
       )}
 
       {showProfile && (

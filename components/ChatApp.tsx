@@ -110,7 +110,7 @@ export default function ChatApp() {
         const [convRes, msgRes, profRes, hideRes] = await Promise.all([
           supabase
             .from("conversations")
-            .select("id, last_message_at")
+            .select("id, last_message_at, theme_key, theme_url")
             .in("id", convIds),
           supabase
             .from("messages")
@@ -168,6 +168,8 @@ export default function ChatApp() {
           const last = lastMap.get(id);
           loaded.push({
             id,
+            theme_key: conv?.theme_key ?? "default",
+            theme_url: conv?.theme_url ?? null,
             last_message_at:
               conv?.last_message_at ??
               last?.created_at ??
@@ -231,6 +233,28 @@ export default function ChatApp() {
     document.addEventListener("visibilitychange", onVis);
     return () => document.removeEventListener("visibilitychange", onVis);
   }, [loadAll]);
+
+  // A theme set by the other person changes this chat live, here and in the list.
+  useEffect(() => {
+    const channel = supabase
+      .channel("sidebar-themes")
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "conversations" },
+        (payload) => {
+          const c = payload.new as { id: string; theme_key?: string; theme_url?: string | null };
+          setConversations((prev) =>
+            prev.map((x) =>
+              x.id === c.id ? { ...x, theme_key: c.theme_key ?? "default", theme_url: c.theme_url ?? null } : x
+            )
+          );
+        }
+      )
+      .subscribe();
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [supabase]);
 
   // Unsending the newest message updates its preview on both sides.
   useEffect(() => {
@@ -458,6 +482,11 @@ export default function ChatApp() {
             jumpTo={jumpMessageId ? { id: jumpMessageId, nonce: jumpNonce } : null}
             onBack={() => select(null)}
             onOpenChat={onCreate}
+            onThemeChanged={(id, key, url) =>
+              setConversations((prev) =>
+                prev.map((c) => (c.id === id ? { ...c, theme_key: key, theme_url: url } : c))
+              )
+            }
             onRemoved={(id) => {
               setConversations((prev) => prev.filter((c) => c.id !== id));
               select(null);
