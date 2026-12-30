@@ -60,6 +60,12 @@ private val ThemeError = Color(0xFFFF3B30)
  */
 internal val OtherBubbleDark = Color(0xFF1C1F24).copy(alpha = 0.82f)
 
+/** Text on the black reply quote and the black name pill. */
+internal val ReplyQuoteText = Color.White.copy(alpha = 0.8f)
+
+/** Mobile input bar in dark mode: grey, frosted. Translucent so the chat shows through. */
+internal val ComposerFrost = Color(0xFF2B2E35).copy(alpha = 0.78f)
+
 /**
  * A chat's theme. [key] is the database key. [url] is the saved album image.
  * [uri] is an album image picked on this phone that is not saved yet.

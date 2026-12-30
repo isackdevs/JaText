@@ -778,14 +778,14 @@ fun ChatScreen(
                                         .padding(bottom = 3.dp)
                                         .height(IntrinsicSize.Min)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f))
+                                        .background(Color.Black)
                                         .then(if (quoted != null) Modifier.clickable { jumpToMessage(idOf(quoted)) } else Modifier),
                                 ) {
                                     Box(Modifier.width(2.dp).fillMaxHeight().background(Blue))
                                     Column(Modifier.padding(horizontal = 9.dp, vertical = 5.dp)) {
                                         when {
-                                            quoted == null -> Text("Original message unavailable", fontSize = 12.sp, color = muted)
-                                            quoted.unsent -> Text(UNSENT_TEXT, fontSize = 12.sp, fontStyle = FontStyle.Italic, color = muted)
+                                            quoted == null -> Text("Original message unavailable", fontSize = 12.sp, color = ReplyQuoteText)
+                                            quoted.unsent -> Text(UNSENT_TEXT, fontSize = 12.sp, fontStyle = FontStyle.Italic, color = ReplyQuoteText)
                                             else -> {
                                                 Text(
                                                     if (quoted.senderId == me.id) "You" else otherName,
@@ -793,7 +793,7 @@ fun ChatScreen(
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = Blue,
                                                 )
-                                                Text(quoted.content, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = muted)
+                                                Text(quoted.content, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, color = ReplyQuoteText)
                                             }
                                         }
                                     }
@@ -926,13 +926,13 @@ fun ChatScreen(
                 Row(
                     Modifier
                         .offset(y = (-10).dp)
-                        .glass(RoundedCornerShape(50), dark, alpha = 0.85f)
+                        .background(Color.Black, RoundedCornerShape(50))
                         .clickable { showProfile = true }
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(otherName, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = muted, modifier = Modifier.size(13.dp))
+                    Text(otherName, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, color = Color.White)
+                    Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = ReplyQuoteText, modifier = Modifier.size(13.dp))
                 }
             }
         }
@@ -1209,8 +1209,8 @@ fun ChatScreen(
                         .then(
                             if (dark) Modifier
                                 .clip(RoundedCornerShape(26.dp))
-                                .background(Color.Black, RoundedCornerShape(26.dp))
-                                .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(26.dp))
+                                .background(ComposerFrost, RoundedCornerShape(26.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(26.dp))
                             else Modifier.glass(RoundedCornerShape(26.dp), dark, alpha = 0.8f)
                         )
                         .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
