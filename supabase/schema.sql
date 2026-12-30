@@ -1198,3 +1198,58 @@ $$;
 
 revoke all on function public.set_chat_theme(uuid, text, text) from public, anon;
 grant execute on function public.set_chat_theme(uuid, text, text) to authenticated;
+
+-- Message status: delivered and read ---------------------------------------
+-- Each participant records how far they have received and read a chat, as
+-- timestamps. Sender-side ticks compare a message's created_at with the
+-- other person's marks: read >= created_at means "Read", delivered >=
+-- created_at means "Delivered", otherwise no status.
+alter table public.conversation_participants add column if not exists last_delivered_at timestamptz;
+alter table public.conversation_participants add column if not exists last_read_at timestamptz;
+
+create or replace function public.mark_delivered(p_conv uuid default null)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then raise exception 'Sign in first'; end if;
+  -- Null means "everything I have loaded": used on app start.
+  update public.conversation_participants
+     set last_delivered_at = greatest(coalesce(last_delivered_at, '-infinity'::timestamptz), now())
+   where user_id = auth.uid()
+     and (p_conv is null or conversation_id = p_conv);
+end;
+$$;
+
+create or replace function public.mark_read(p_conv uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then raise exception 'Sign in first'; end if;
+  -- Reading implies delivered.
+  update public.conversation_participants
+     set last_read_at = greatest(coalesce(last_read_at, '-infinity'::timestamptz), now()),
+         last_delivered_at = greatest(coalesce(last_delivered_at, '-infinity'::timestamptz), now())
+   where conversation_id = p_conv and user_id = auth.uid();
+end;
+$$;
+
+revoke all on function public.mark_delivered(uuid) from public, anon;
+grant execute on function public.mark_delivered(uuid) to authenticated;
+revoke all on function public.mark_read(uuid) from public, anon;
+grant execute on function public.mark_read(uuid) to authenticated;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime' and tablename = 'conversation_participants'
+  ) then
+    alter publication supabase_realtime add table public.conversation_participants;
+  end if;
+end $$;
