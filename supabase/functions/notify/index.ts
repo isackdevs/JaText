@@ -2,7 +2,7 @@
 //
 // Called by the app right after a message is sent: { message_id }.
 // Test mode: { test: true } pushes to the caller's own devices only.
-// The gateway checks the caller's JWT (verify_jwt). This function then:
+// The caller's JWT is checked inside the function (see userIdFromAuth). This function then:
 //   1. confirms the caller sent that message,
 //   2. skips anyone blocked in either direction,
 //   3. sends a push to each recipient device:
@@ -57,17 +57,15 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-// The gateway has already verified the signature (verify_jwt), so reading `sub` is enough.
-function userIdFromAuth(header: string): string | null {
+// The gateway's JWT check is off for this function (verify_jwt = false) because it rejects the
+// browser's OPTIONS preflight before our code runs. So the token is checked here instead:
+// Supabase Auth validates the signature and expiry.
+async function userIdFromAuth(header: string): Promise<string | null> {
   const token = header.replace(/^Bearer\s+/i, "");
-  const parts = token.split(".");
-  if (parts.length !== 3) return null;
-  try {
-    const claims = JSON.parse(new TextDecoder().decode(b64urlDecode(parts[1])));
-    return typeof claims.sub === "string" ? claims.sub : null;
-  } catch {
-    return null;
-  }
+  if (!token) return null;
+  const { data, error } = await admin.auth.getUser(token);
+  if (error || !data.user) return null;
+  return data.user.id;
 }
 
 // ---- Web Push (VAPID) -------------------------------------------------------
@@ -194,7 +192,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS_HEADERS });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
-  const callerId = userIdFromAuth(req.headers.get("Authorization") ?? "");
+  const callerId = await userIdFromAuth(req.headers.get("Authorization") ?? "");
   if (!callerId) return json({ error: "Not signed in" }, 401);
 
   const payload = await req.json().catch(() => ({}));
