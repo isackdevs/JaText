@@ -41,10 +41,19 @@ function b64urlDecode(s: string): Uint8Array {
   return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 }
 
+// The browser sends an OPTIONS preflight before every cross-origin call. Without these
+// headers the request fails in the browser with "Failed to send a request to the Edge Function".
+// Auth is a Bearer token, not cookies, so any origin may call it.
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: { ...CORS_HEADERS, "Content-Type": "application/json" },
   });
 }
 
@@ -182,6 +191,7 @@ async function sendFcm(token: string, title: string, body: string, conversationI
 // ---- Handler ----------------------------------------------------------------
 
 Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS_HEADERS });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
   const callerId = userIdFromAuth(req.headers.get("Authorization") ?? "");
