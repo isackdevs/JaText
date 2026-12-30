@@ -70,13 +70,20 @@ class Updater(private val app: Application, private val scope: CoroutineScope) {
         scope.launch {
             error = null
             progress = 0f
-            try {
-                val file = withContext(Dispatchers.IO) { download { p -> progress = p } }
-                progress = null
-                install(file)
+            // Download and install fail for different reasons, so each gets its own message.
+            // The detail line shows the real cause, so a failure can be traced.
+            val file = try {
+                withContext(Dispatchers.IO) { download { p -> progress = p } }
             } catch (e: Exception) {
                 progress = null
-                error = "Download failed. Check your connection and try again."
+                error = "Download failed. Check your connection and try again.\n${describe(e)}"
+                return@launch
+            }
+            progress = null
+            try {
+                install(file)
+            } catch (e: Exception) {
+                error = "Could not open the installer.\n${describe(e)}"
             }
         }
     }
@@ -110,13 +117,24 @@ class Updater(private val app: Application, private val scope: CoroutineScope) {
                         done += n
                         if (total > 0) onProgress(done.toFloat() / total)
                     }
+                    output.flush()
+                    // A cut-off download must never reach the installer.
+                    if (total > 0 && done != total) error("Incomplete download: $done of $total bytes")
                 }
+            }
+            // An APK is a zip file. Anything else (an HTML error page, for example) is rejected here.
+            if (out.length() < 1024 || out.inputStream().use { it.read() != 'P'.code || it.read() != 'K'.code }) {
+                error("Downloaded file is not an APK")
             }
         } finally {
             conn.disconnect()
         }
         return out
     }
+
+    /** Short, readable cause for an error message. */
+    private fun describe(e: Exception): String =
+        "${e.javaClass.simpleName}: ${e.message ?: "no details"}"
 
     private fun install(file: File) {
         val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
