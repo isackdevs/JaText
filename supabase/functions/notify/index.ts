@@ -57,11 +57,10 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-// The gateway's JWT check is off for this function (verify_jwt = false) because it rejects the
-// browser's OPTIONS preflight before our code runs. So the token is checked here instead:
-// Supabase Auth validates the signature and expiry.
-async function userIdFromAuth(header: string): Promise<string | null> {
-  const token = header.replace(/^Bearer\s+/i, "");
+// The gateway's JWT check is off (verify_jwt = false). The token is checked here instead:
+// Supabase Auth validates the signature and expiry. The browser sends it in the body, so the
+// request is a "simple" CORS request with no preflight.
+async function userIdFromAuth(token: string): Promise<string | null> {
   if (!token) return null;
   const { data, error } = await admin.auth.getUser(token);
   if (error || !data.user) return null;
@@ -192,10 +191,10 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS_HEADERS });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
 
-  const callerId = await userIdFromAuth(req.headers.get("Authorization") ?? "");
-  if (!callerId) return json({ error: "Not signed in" }, 401);
-
   const payload = await req.json().catch(() => ({}));
+  const bearer = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+  const callerId = await userIdFromAuth(typeof payload.access_token === "string" ? payload.access_token : bearer);
+  if (!callerId) return json({ error: "Not signed in" }, 401);
 
   const { data: me } = await admin
     .from("profiles")
