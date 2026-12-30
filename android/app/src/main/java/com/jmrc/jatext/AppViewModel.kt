@@ -211,6 +211,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             launch {
                 inserts.collect { action ->
                     val m = action.decodeRecord<MessageRow>()
+                    // Someone else's message reached this device: delivered for them.
+                    if (m.sender_id != uid) m.conversation_id?.let { cid -> runCatching { Repo.markDelivered(cid) } }
                     onIncomingMessage(m)
                 }
             }
@@ -235,6 +237,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             launch {
                 announcements.collect { InboxState.refresh() }
             }
+            // Opening the app means everything waiting for me has reached this device.
+            runCatching { Repo.markDelivered(null) }
             ch.subscribe()
         }
     }
