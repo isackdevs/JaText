@@ -69,8 +69,8 @@ export default function Sidebar({
       <RailButton label="Communities" icon={<CircleDashed size={20} />} soon />
       <RailButton label="People" icon={<Users size={20} />} soon />
       <div className="my-1.5 h-px w-7 bg-black/10 dark:bg-white/10" />
-      <RailButton label="Media" icon={<ImageIcon size={20} />} soon />
       <div className="mt-auto" />
+      <RailButton label="Media" icon={<ImageIcon size={20} />} soon />
       {/* Profile picture: opens Settings. Carries the unread glow from the old footer. */}
       <button
         type="button"
