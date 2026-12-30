@@ -187,6 +187,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val announcements = ch.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
                 table = "announcements"
             }
+            // A chat deleted by either side leaves the sidebar; a clear re-sorts it.
+            val convDeletes = ch.postgresChangeFlow<PostgresAction.Delete>(schema = "public") {
+                table = "conversations"
+            }
             launch {
                 inserts.collect { action ->
                     val m = action.decodeRecord<MessageRow>()
@@ -206,6 +210,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             launch {
                 announcements.collect { InboxState.refresh() }
+            }
+            launch {
+                convDeletes.collect { reload() }
             }
             ch.subscribe()
         }

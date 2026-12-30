@@ -70,7 +70,12 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Reply
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.ClearAll
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -246,6 +251,14 @@ fun ChatScreen(
     var lastTypingSent by remember(conv.id) { mutableLongStateOf(0L) }
     var showProfile by remember { mutableStateOf(false) }
 
+    // Chat header menu, search, report, block, and the two wipe confirmations.
+    var actionsOpen by remember(conv.id) { mutableStateOf(false) }
+    var searchOpen by remember(conv.id) { mutableStateOf(false) }
+    var reportOpen by remember(conv.id) { mutableStateOf(false) }
+    var wipe by remember(conv.id) { mutableStateOf<Wipe?>(null) }
+    var wipeStage by remember(conv.id) { mutableIntStateOf(1) }
+    var blockedByMe by remember(conv.id) { mutableStateOf(false) }
+
     // Message actions.
     var replyTo by remember(conv.id) { mutableStateOf<Bubble?>(null) }
     var menu by remember(conv.id) { mutableStateOf<MenuAnchor?>(null) }
@@ -370,6 +383,11 @@ fun ChatScreen(
         loaded = true
     }
 
+    // Whether I have blocked this person. Re-read on open and after any block change.
+    LaunchedEffect(conv.id, BlockEvents.version) {
+        blockedByMe = runCatching { Repo.isBlocked(other.id) }.getOrDefault(blockedByMe)
+    }
+
     // Safety net: pull anything newer than the last confirmed message every 2s while
     // the chat is open. Realtime is still the fast path; this covers a dropped socket.
     LaunchedEffect(conv.id) {
@@ -457,7 +475,7 @@ fun ChatScreen(
 
     fun send(content: String, retryKey: String?, parentId: String?) {
         val clean = content.trim()
-        if (clean.isEmpty() || sanctionActive) return
+        if (clean.isEmpty() || sanctionActive || blockedByMe) return
         val key: String
         if (retryKey == null) {
             key = UUID.randomUUID().toString()
@@ -496,7 +514,12 @@ fun ChatScreen(
 
     // A pending "for me" unsend hides its bubbles; "for everyone" shows the notice instead.
     val hidePending = pending?.takeIf { !it.everyone }
-    val rev = bubbles.filter { idOf(it) !in hiddenIds && (hidePending?.ids?.contains(idOf(it)) != true) }.reversed()
+    val rev = bubbles.filter {
+        idOf(it) !in hiddenIds &&
+            (hidePending?.ids?.contains(idOf(it)) != true) &&
+            // Blocked: I do not see their messages.
+            !(blockedByMe && it.senderId == other.id)
+    }.reversed()
 
     // Scroll to a message in this chat and flash its ring. No-op if it is not loaded.
     fun jumpToMessage(id: String) {
@@ -551,6 +574,55 @@ fun ChatScreen(
             }
         }
     }
+    // Block or unblock. Blocking hides their messages from me and stops my sends here.
+    fun toggleBlock() {
+        val unblocking = blockedByMe
+        vm.viewModelScope.launch {
+            val ok = runCatching {
+                if (unblocking) Repo.unblock(other.id) else Repo.block(other.id)
+            }.isSuccess
+            if (ok) {
+                blockedByMe = !unblocking
+                if (!unblocking) replyTo = null
+                BlockEvents.bump()
+            } else {
+                Toast.makeText(context, "Could not update the block. Try again.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // Clear chat: every message goes for both sides. The chat stays.
+    fun clearChat() {
+        vm.viewModelScope.launch {
+            val ok = runCatching { Repo.clearConversation(conv.id) }.isSuccess
+            if (ok) {
+                bubbles.clear()
+                pinIds.clear()
+                pinCursor = 0
+                replyTo = null
+                selected.clear()
+                selectMode = false
+                vm.reload()
+                Toast.makeText(context, "Chat cleared.", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "Could not clear the chat.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // Delete chat: the conversation and its messages go for both sides.
+    fun deleteChat() {
+        vm.viewModelScope.launch {
+            val ok = runCatching { Repo.deleteConversation(conv.id) }.isSuccess
+            if (ok) {
+                vm.reload()
+                onBack()
+            } else {
+                Toast.makeText(context, "Could not delete the chat.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
     val fieldFill = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f)
     // The bottom stack (undo bar, reply bar, input pill) is measured, so the last bubble
@@ -810,7 +882,7 @@ fun ChatScreen(
             }
         }
 
-        // Floating header: back (phone), avatar with name pill, video (not wired yet).
+        // Floating header: back (phone), avatar with name pill, and the ⋮ menu.
         Box(
             Modifier
                 .fillMaxWidth()
@@ -827,12 +899,11 @@ fun ChatScreen(
                 }
             }
             GlassCircle(
-                onClick = {},
+                onClick = { actionsOpen = !actionsOpen },
                 dark = dark,
-                enabled = false,
                 modifier = Modifier.align(Alignment.CenterEnd),
             ) {
-                Icon(Icons.Filled.Videocam, contentDescription = "Video calls coming soon", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), modifier = Modifier.size(18.dp))
+                Icon(Icons.Filled.MoreVert, contentDescription = "More", tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
             }
             Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally) {
                 Box(Modifier.clip(CircleShape).clickable { showProfile = true }) {
@@ -851,6 +922,100 @@ fun ChatScreen(
                 }
             }
         }
+
+        // Chat header menu (⋮). Animates in and out; a tap outside closes it.
+        ChatActionsMenu(
+            open = actionsOpen,
+            dark = dark,
+            onDismiss = { actionsOpen = false },
+            items = listOf(
+                ChatMenuItem(
+                    label = "Contact info",
+                    icon = Icons.Filled.Person,
+                    soon = false,
+                    danger = false,
+                    run = {
+                        actionsOpen = false
+                        showProfile = true
+                    },
+                ),
+                ChatMenuItem(
+                    label = "Search",
+                    icon = Icons.Filled.Search,
+                    soon = false,
+                    danger = false,
+                    run = {
+                        actionsOpen = false
+                        searchOpen = true
+                    },
+                ),
+                ChatMenuItem(
+                    label = "Select messages",
+                    icon = Icons.Filled.CheckCircle,
+                    soon = false,
+                    danger = false,
+                    run = {
+                        actionsOpen = false
+                        selectMode = true
+                        selected.clear()
+                    },
+                ),
+                ChatMenuItem(label = "Chat theme", icon = Icons.Filled.Info, soon = true, danger = false, run = {}),
+                ChatMenuItem(label = "Chat bubble", icon = Icons.Filled.Info, soon = true, danger = false, run = {}),
+                ChatMenuItem(
+                    label = "Close chat",
+                    icon = Icons.Filled.Close,
+                    soon = false,
+                    danger = false,
+                    run = {
+                        actionsOpen = false
+                        onBack()
+                    },
+                ),
+                ChatMenuItem(
+                    label = "Report",
+                    icon = Icons.Filled.Flag,
+                    soon = false,
+                    danger = false,
+                    run = {
+                        actionsOpen = false
+                        reportOpen = true
+                    },
+                ),
+                ChatMenuItem(
+                    label = if (blockedByMe) "Unblock" else "Block",
+                    icon = Icons.Filled.Block,
+                    soon = false,
+                    danger = false,
+                    run = {
+                        actionsOpen = false
+                        toggleBlock()
+                    },
+                ),
+                ChatMenuItem(
+                    label = "Clear chat",
+                    icon = Icons.Filled.ClearAll,
+                    soon = false,
+                    danger = true,
+                    run = {
+                        actionsOpen = false
+                        wipe = Wipe.Clear
+                        wipeStage = 1
+                    },
+                ),
+                ChatMenuItem(
+                    label = "Delete chat",
+                    icon = Icons.Filled.Delete,
+                    soon = false,
+                    danger = true,
+                    run = {
+                        actionsOpen = false
+                        wipe = Wipe.Delete
+                        wipeStage = 1
+                    },
+                ),
+            ),
+        )
 
         // Pinned strip under the header. Tap jumps to the message and cycles through pins.
         val pinnedHere = pinIds.filter { pid -> rev.any { idOf(it) == pid } }
@@ -930,6 +1095,10 @@ fun ChatScreen(
                         selectMode = false
                         selected.clear()
                     },
+                    onAll = {
+                        selected.clear()
+                        selected.addAll(rev.filter { it.serverId != null && !it.unsent }.map { idOf(it) })
+                    },
                     onUnsend = {
                         val chosen = bubbles.filter { idOf(it) in selected }
                         val allMine = chosen.isNotEmpty() && chosen.all { it.senderId == me.id }
@@ -992,8 +1161,25 @@ fun ChatScreen(
                     }
                 }
 
+                // Blocked: the banner replaces the input pill.
+                AnimatedVisibility(
+                    visible = blockedByMe,
+                    enter = fadeIn(tween(180)) + expandVertically(tween(180)),
+                    exit = fadeOut(tween(120)) + shrinkVertically(tween(120)),
+                ) {
+                    BlockedBar(
+                        name = otherName,
+                        dark = dark,
+                        onUnblock = { toggleBlock() },
+                        onDelete = {
+                            wipe = Wipe.Delete
+                            wipeStage = 1
+                        },
+                    )
+                }
+
                 // Liquid glass input pill, sits at the bottom of the area that is already above the keyboard.
-                if (!sanctionActive) Row(
+                if (!sanctionActive && !blockedByMe) Row(
                     Modifier
                         .fillMaxWidth()
                         .glass(RoundedCornerShape(26.dp), dark, alpha = 0.8f)
@@ -1215,6 +1401,38 @@ fun ChatScreen(
         }
     }
 
+    if (searchOpen) {
+        ChatSearchDialog(
+            messages = rev,
+            me = me.id,
+            otherName = otherName,
+            dark = dark,
+            onPick = { id -> jumpToMessage(id) },
+            onClose = { searchOpen = false },
+        )
+    }
+    if (reportOpen) {
+        ReportUserDialog(
+            reporterId = me.id,
+            target = other,
+            dark = dark,
+            onClose = { reportOpen = false },
+        )
+    }
+    wipe?.let { kind ->
+        WipeConfirmDialog(
+            kind = kind,
+            stage = wipeStage,
+            dark = dark,
+            onNext = { wipeStage = 2 },
+            onFinal = { if (kind == Wipe.Clear) clearChat() else deleteChat() },
+            onCancel = {
+                wipe = null
+                wipeStage = 1
+            },
+        )
+    }
+
     if (showProfile) {
         ProfileDialog(profile = other, canMessage = false, dark = dark, onMessage = {}, onClose = { showProfile = false })
     }
@@ -1310,7 +1528,7 @@ private fun UndoBar(label: String, progress: Float, dark: Boolean, onUndo: () ->
 }
 
 @Composable
-private fun SelectBar(count: Int, dark: Boolean, onCancel: () -> Unit, onUnsend: () -> Unit) {
+private fun SelectBar(count: Int, dark: Boolean, onCancel: () -> Unit, onAll: () -> Unit, onUnsend: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -1331,6 +1549,13 @@ private fun SelectBar(count: Int, dark: Boolean, onCancel: () -> Unit, onUnsend:
             modifier = Modifier.weight(1f),
             textAlign = TextAlign.Center,
         )
+        Text(
+            "All",
+            fontSize = 15.sp,
+            color = Blue,
+            modifier = Modifier.clickable(onClick = onAll).padding(4.dp),
+        )
+        Spacer(Modifier.width(8.dp))
         Text(
             "Unsend",
             fontSize = 15.sp,

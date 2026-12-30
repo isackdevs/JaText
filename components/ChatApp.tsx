@@ -6,6 +6,7 @@ import { MessageCircle } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import Sidebar from "@/components/Sidebar";
 import ChatWindow from "@/components/ChatWindow";
+import { CONVERSATIONS_CHANGED } from "@/utils/chatActions";
 import type { ChatMessage, Conversation, Profile, UserInfo } from "@/types";
 
 const UNSENT_PREVIEW = "This message was unsended.";
@@ -369,6 +370,30 @@ export default function ChatApp() {
     [router]
   );
 
+  // A chat deleted by either side leaves both lists. Clears and blocks re-read the list.
+  useEffect(() => {
+    const channel = supabase
+      .channel("sidebar-deletes")
+      .on(
+        "postgres_changes",
+        { event: "DELETE", schema: "public", table: "conversations" },
+        (payload) => {
+          const old = payload.old as { id?: string };
+          if (!old?.id) return;
+          setConversations((prev) => prev.filter((c) => c.id !== old.id));
+          // If that chat is open here, leave it.
+          if (new URLSearchParams(window.location.search).get("c") === old.id) select(null);
+        }
+      )
+      .subscribe();
+    const onChanged = () => void loadAll();
+    window.addEventListener(CONVERSATIONS_CHANGED, onChanged);
+    return () => {
+      window.removeEventListener(CONVERSATIONS_CHANGED, onChanged);
+      supabase.removeChannel(channel);
+    };
+  }, [supabase, loadAll, select]);
+
   const onCreate = useCallback(
     (id: string, profile: Profile) => {
       setConversations((prev) => {
@@ -424,6 +449,10 @@ export default function ChatApp() {
             jumpTo={jumpMessageId ? { id: jumpMessageId, nonce: jumpNonce } : null}
             onBack={() => select(null)}
             onOpenChat={onCreate}
+            onRemoved={(id) => {
+              setConversations((prev) => prev.filter((c) => c.id !== id));
+              select(null);
+            }}
           />
         ) : (
           <EmptyState />

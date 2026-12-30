@@ -24,6 +24,8 @@ interface ReportRow {
   created_at: string;
   status: "open" | "resolved";
   resolution: string | null;
+  kind: "message" | "user";
+  attachment_url: string | null;
   reporter: Person | null;
   reported: Person | null;
 }
@@ -51,7 +53,7 @@ export default function ReportsModal({ onClose }: { onClose: () => void }) {
     const { data, error } = await supabase
       .from("message_reports")
       .select(
-        "id, content, created_at, status, resolution, reporter:profiles!reporter_id(full_name, username, email, avatar_url), reported:profiles!reported_user_id(full_name, username, email, avatar_url)"
+        "id, content, created_at, status, resolution, kind, attachment_url, reporter:profiles!reporter_id(full_name, username, email, avatar_url), reported:profiles!reported_user_id(full_name, username, email, avatar_url)"
       )
       .eq("status", "open")
       .order("created_at", { ascending: false })
@@ -146,7 +148,8 @@ function ReportCard({
     setBusy(true);
     const { error } = await supabase.rpc("moderate_report", {
       p_report: report.id,
-      p_takedown: takedown,
+      // A user report has no message to take down. The database ignores this for them anyway.
+      p_takedown: report.kind === "message" && takedown,
       p_sanction: sanction,
       p_amount: sanction === "none" ? null : n,
       p_unit: sanction === "none" ? null : unit,
@@ -198,15 +201,24 @@ function ReportCard({
         {report.content}
       </div>
       <div className="mt-1.5 text-[12px] text-black/50 dark:text-white/50">
-        From {who(report.reported)}
+        {report.kind === "user" ? "About user " : "From "}
+        <span className="font-semibold text-[#1D1D1F] dark:text-white">{who(report.reported)}</span>
       </div>
+      {report.attachment_url && (
+        <a href={report.attachment_url} target="_blank" rel="noreferrer" className="mt-2 block w-fit transition-transform active:scale-[0.98]">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={report.attachment_url} alt="Attached evidence" className="max-h-48 rounded-xl object-cover" />
+        </a>
+      )}
 
       {open ? (
         <div className="mt-3 flex flex-col gap-2.5">
-          <label className="flex items-center gap-2 text-[13px] text-[#1D1D1F] dark:text-white">
-            <input type="checkbox" checked={takedown} onChange={(e) => setTakedown(e.target.checked)} />
-            Take down the message
-          </label>
+          {report.kind === "message" && (
+            <label className="flex items-center gap-2 text-[13px] text-[#1D1D1F] dark:text-white">
+              <input type="checkbox" checked={takedown} onChange={(e) => setTakedown(e.target.checked)} />
+              Take down the message
+            </label>
+          )}
           <div className="flex items-center gap-2">
             <select
               value={sanction}

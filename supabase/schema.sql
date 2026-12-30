@@ -652,6 +652,8 @@ begin
   select * into r from public.message_reports where id = p_report;
   if not found then raise exception 'Report not found'; end if;
   if r.status <> 'open' then raise exception 'This report is already resolved'; end if;
+  -- A person report has no message to take down; only the sanction applies.
+  if r.kind = 'user' then p_takedown := false; end if;
   if p_sanction not in ('none', 'timeout', 'ban') then raise exception 'Unknown action'; end if;
 
   if p_sanction <> 'none' then
@@ -877,5 +879,225 @@ begin
       and schemaname = 'public' and tablename = 'announcements'
   ) then
     alter publication supabase_realtime add table public.announcements;
+  end if;
+end $$;
+
+-- Chat actions: block, report a user, clear and delete chat ----------------
+
+-- Blocks. The blocker stops seeing the blocked person's messages and cannot send
+-- in shared chats. The blocked person is not told and can keep chatting.
+create table if not exists public.user_blocks (
+  blocker_id uuid not null references public.profiles(id) on delete cascade,
+  blocked_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (blocker_id, blocked_id),
+  check (blocker_id <> blocked_id)
+);
+alter table public.user_blocks enable row level security;
+drop policy if exists "blocks_select_own" on public.user_blocks;
+create policy "blocks_select_own" on public.user_blocks
+  for select using (auth.uid() = blocker_id);
+grant select on public.user_blocks to authenticated;
+
+-- Did I block this person? Did I block anyone in this chat?
+create or replace function public.i_blocked(p_user uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.user_blocks b
+    where b.blocker_id = auth.uid() and b.blocked_id = p_user
+  );
+$$;
+
+create or replace function public.i_blocked_in(p_conv uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.user_blocks b
+    join public.conversation_participants cp on cp.user_id = b.blocked_id
+    where b.blocker_id = auth.uid() and cp.conversation_id = p_conv
+  );
+$$;
+
+-- I do not see messages from someone I blocked, and I cannot send in that chat.
+drop policy if exists "messages_select" on public.messages;
+create policy "messages_select" on public.messages
+  for select using (
+    public.is_participant(conversation_id) and not public.i_blocked(sender_id)
+  );
+drop policy if exists "messages_insert" on public.messages;
+create policy "messages_insert" on public.messages
+  for insert with check (
+    auth.uid() = sender_id
+    and public.is_participant(conversation_id)
+    and not public.i_blocked_in(conversation_id)
+  );
+
+create or replace function public.block_user(p_user uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare v_me uuid := auth.uid();
+begin
+  if v_me is null then raise exception 'Sign in first'; end if;
+  if p_user is null or p_user = v_me then raise exception 'You cannot block yourself'; end if;
+  insert into public.user_blocks (blocker_id, blocked_id) values (v_me, p_user)
+  on conflict do nothing;
+end;
+$$;
+
+create or replace function public.unblock_user(p_user uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare v_me uuid := auth.uid();
+begin
+  if v_me is null then raise exception 'Sign in first'; end if;
+  delete from public.user_blocks where blocker_id = v_me and blocked_id = p_user;
+end;
+$$;
+
+-- Report a person (not a message). Needs a reason of at least 10 words and an
+-- optional image. One open user report per reporter per person.
+alter table public.message_reports
+  add column if not exists kind text not null default 'message';
+alter table public.message_reports drop constraint if exists message_reports_kind_check;
+alter table public.message_reports
+  add constraint message_reports_kind_check check (kind in ('message', 'user'));
+alter table public.message_reports add column if not exists reason text;
+alter table public.message_reports add column if not exists attachment_url text;
+create unique index if not exists message_reports_open_user_key
+  on public.message_reports (reporter_id, reported_user_id)
+  where kind = 'user' and status = 'open';
+
+create or replace function public.report_user(
+  p_user uuid,
+  p_reason text,
+  p_attachment text default null
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_me uuid := auth.uid();
+  v_reason text := trim(coalesce(p_reason, ''));
+  v_conv uuid;
+  v_words int;
+  v_id uuid;
+  v_name text;
+begin
+  if v_me is null then raise exception 'Sign in first'; end if;
+  if p_user is null or p_user = v_me then raise exception 'You cannot report yourself'; end if;
+  select cp.conversation_id into v_conv
+  from public.conversation_participants cp
+  join public.conversation_participants cp2
+    on cp2.conversation_id = cp.conversation_id
+  where cp.user_id = v_me and cp2.user_id = p_user
+  limit 1;
+  if v_conv is null then raise exception 'You can only report people you chat with'; end if;
+  if char_length(v_reason) > 1000 then raise exception 'Keep the reason under 1000 characters'; end if;
+  v_words := coalesce(array_length(regexp_split_to_array(v_reason, '\s+'), 1), 0);
+  if v_words < 10 then raise exception 'Write at least 10 words about why you are reporting this person'; end if;
+
+  begin
+    insert into public.message_reports
+      (reporter_id, message_id, reported_user_id, conversation_id, content, kind, reason, attachment_url)
+    values
+      (v_me, null, p_user, v_conv, v_reason, 'user', v_reason, nullif(p_attachment, ''))
+    returning id into v_id;
+  exception when unique_violation then
+    raise exception 'You already have an open report for this person';
+  end;
+
+  select coalesce(nullif(trim(full_name), ''), username, split_part(email, '@', 1), 'this user')
+    into v_name from public.profiles where id = p_user;
+  insert into public.notifications (user_id, title, body)
+  values (
+    v_me,
+    'Thank you for reporting a user to JaText!',
+    'You reported ' || v_name || '. A moderator will review your report and reply in your inbox.'
+  );
+  return v_id;
+end;
+$$;
+
+-- Clear chat: every message in the chat is removed; the chat itself stays.
+-- Delete chat: the chat and all its messages are removed.
+create or replace function public.clear_conversation(p_conv uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_participant(p_conv) then raise exception 'Not allowed'; end if;
+  delete from public.messages where conversation_id = p_conv;
+end;
+$$;
+
+create or replace function public.delete_conversation(p_conv uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_participant(p_conv) then raise exception 'Not allowed'; end if;
+  delete from public.conversations where id = p_conv;
+end;
+$$;
+
+revoke all on function public.i_blocked(uuid) from public, anon;
+revoke all on function public.i_blocked_in(uuid) from public, anon;
+revoke all on function public.block_user(uuid) from public, anon;
+revoke all on function public.unblock_user(uuid) from public, anon;
+revoke all on function public.report_user(uuid, text, text) from public, anon;
+revoke all on function public.clear_conversation(uuid) from public, anon;
+revoke all on function public.delete_conversation(uuid) from public, anon;
+grant execute on function public.i_blocked(uuid) to authenticated;
+grant execute on function public.i_blocked_in(uuid) to authenticated;
+grant execute on function public.block_user(uuid) to authenticated;
+grant execute on function public.unblock_user(uuid) to authenticated;
+grant execute on function public.report_user(uuid, text, text) to authenticated;
+grant execute on function public.clear_conversation(uuid) to authenticated;
+grant execute on function public.delete_conversation(uuid) to authenticated;
+
+-- Report photos: public bucket with unguessable paths, upload only into my folder.
+insert into storage.buckets (id, name, public)
+values ('report-attachments', 'report-attachments', true)
+on conflict (id) do nothing;
+drop policy if exists "report_attachments_read" on storage.objects;
+create policy "report_attachments_read" on storage.objects
+  for select using (bucket_id = 'report-attachments');
+drop policy if exists "report_attachments_write" on storage.objects;
+create policy "report_attachments_write" on storage.objects
+  for insert with check (
+    bucket_id = 'report-attachments'
+    and (storage.foldername(name))[1] = auth.uid()::text
+  );
+
+-- Live: deleting a chat removes it from the other person's list too.
+do $$
+begin
+  if not exists (
+    select 1 from pg_publication_tables
+    where pubname = 'supabase_realtime'
+      and schemaname = 'public' and tablename = 'conversations'
+  ) then
+    alter publication supabase_realtime add table public.conversations;
   end if;
 end $$;

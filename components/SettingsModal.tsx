@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { Camera, ChevronRight, Flag, Image as ImageIcon, Inbox, LogOut, Megaphone, Star } from "lucide-react";
+import { Ban, Camera, ChevronRight, Flag, Image as ImageIcon, Inbox, LogOut, Megaphone, Star } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import Avatar from "@/components/Avatar";
 import GlassModal from "@/components/GlassModal";
@@ -10,6 +10,7 @@ import StarredModal from "@/components/StarredModal";
 import InboxModal from "@/components/InboxModal";
 import ReportsModal from "@/components/ReportsModal";
 import AnnouncementModal from "@/components/AnnouncementModal";
+import BlockedUsersModal from "@/components/BlockedUsersModal";
 import { applyTheme, readThemePref, THEME_KEY } from "@/utils/theme";
 import { loadStarred } from "@/utils/starred";
 import type { Conversation, ThemePref, UserInfo } from "@/types";
@@ -39,6 +40,7 @@ export default function SettingsModal({
   const [showInbox, setShowInbox] = useState(false);
   const [showReports, setShowReports] = useState(false);
   const [showAnnounce, setShowAnnounce] = useState(false);
+  const [showBlocked, setShowBlocked] = useState(false);
   useEffect(() => {
     supabase.rpc("is_moderator").then(({ data }) => setIsMod(data === true));
   }, [supabase]);
@@ -412,6 +414,7 @@ export default function SettingsModal({
         <div className="px-5 pb-1 pt-4">
           <div className="flex flex-col gap-2">
             <SettingsRow icon={<Inbox size={15} className="text-[#007AFF]" />} label="Inbox" onClick={() => setShowInbox(true)} />
+            <SettingsRow icon={<Ban size={15} className="text-[#007AFF]" />} label="Blocked users" onClick={() => setShowBlocked(true)} />
             {isMod && (
               <>
                 <SettingsRow icon={<Flag size={15} className="text-[#007AFF]" />} label="Reports" onClick={() => setShowReports(true)} />
@@ -449,6 +452,7 @@ export default function SettingsModal({
         />
       )}
       {showInbox && <InboxModal userId={user.id} onClose={() => setShowInbox(false)} />}
+      {showBlocked && <BlockedUsersModal onClose={() => setShowBlocked(false)} />}
       {showReports && isMod && <ReportsModal onClose={() => setShowReports(false)} />}
       {showAnnounce && isMod && <AnnouncementModal onClose={() => setShowAnnounce(false)} />}
     </GlassModal>
