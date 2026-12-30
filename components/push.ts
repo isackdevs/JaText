@@ -32,34 +32,94 @@ function toBase64Url(buf: ArrayBuffer | null): string | null {
   return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-/** Subscribes this browser and stores the endpoint for the signed-in user. */
-export async function enablePush(supabase: Client): Promise<boolean> {
-  if (!pushSupported()) return false;
-  const permission =
-    Notification.permission === "granted"
-      ? "granted"
-      : await Notification.requestPermission();
-  if (permission !== "granted") return false;
+export type PushResult = { on: boolean; error?: string };
 
-  const reg = await navigator.serviceWorker.ready;
-  let sub = await reg.pushManager.getSubscription();
-  if (!sub) {
-    sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToBytes(VAPID_PUBLIC_KEY),
-    });
-  }
-  const { error } = await supabase.rpc("register_push_endpoint", {
-    p_platform: "web",
-    p_endpoint: sub.endpoint,
-    p_p256dh: toBase64Url(sub.getKey("p256dh")),
-    p_auth: toBase64Url(sub.getKey("auth")),
-  });
-  if (error) {
-    console.error("Push register failed:", error.message);
+// The user's explicit choice in this browser. Turning notifications off sets it, so a reload
+// does not switch them back on. Turning them on clears it.
+const OPT_OUT_KEY = "jatext-push-opt-out";
+
+export function pushOptedOut(): boolean {
+  try {
+    return window.localStorage.getItem(OPT_OUT_KEY) === "1";
+  } catch {
     return false;
   }
-  return true;
+}
+
+function setOptOut(value: boolean) {
+  try {
+    if (value) window.localStorage.setItem(OPT_OUT_KEY, "1");
+    else window.localStorage.removeItem(OPT_OUT_KEY);
+  } catch {
+    /* storage unavailable: the choice simply is not remembered */
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
+
+/**
+ * Makes sure this browser has a live subscription and that the server knows its endpoint for the
+ * signed-in user. Asks for permission only when `ask` is true (a user tap). Never throws.
+ */
+export async function enablePush(supabase: Client, ask = true): Promise<PushResult> {
+  if (!pushSupported()) return { on: false, error: "This browser can't receive notifications." };
+  try {
+    if (Notification.permission !== "granted") {
+      if (!ask) return { on: false };
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        return { on: false, error: "Notifications are blocked for this site. Allow them in the browser settings." };
+      }
+    }
+    const reg = await withTimeout(
+      navigator.serviceWorker.ready,
+      10000,
+      "The app's background worker is not running. Reload the page and try again.",
+    );
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToBytes(VAPID_PUBLIC_KEY),
+      });
+    }
+    const { error } = await supabase.rpc("register_push_endpoint", {
+      p_platform: "web",
+      p_endpoint: sub.endpoint,
+      p_p256dh: toBase64Url(sub.getKey("p256dh")),
+      p_auth: toBase64Url(sub.getKey("auth")),
+    });
+    if (error) return { on: false, error: `Could not save this browser: ${error.message}` };
+    setOptOut(false);
+    return { on: true };
+  } catch (err) {
+    console.error("Push enable failed:", err);
+    return { on: false, error: `Could not turn on notifications: ${String((err as Error)?.message ?? err)}` };
+  }
+}
+
+/**
+ * Runs on app load and when Settings opens. If the browser already has permission and the user has
+ * not turned notifications off, it restores the subscription and re-registers it for the signed-in
+ * user. Never asks for permission.
+ */
+export async function ensurePush(supabase: Client): Promise<PushResult> {
+  if (!pushSupported() || pushOptedOut() || Notification.permission !== "granted") return { on: false };
+  return enablePush(supabase, false);
 }
 
 /**
@@ -76,6 +136,7 @@ export async function unregisterPush(supabase: Client): Promise<void> {
 
 /** Removes this browser's subscription from the server and the browser. */
 export async function disablePush(supabase: Client): Promise<void> {
+  setOptOut(true);
   if (!pushSupported()) return;
   const reg = await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.getSubscription();

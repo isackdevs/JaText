@@ -8,7 +8,7 @@ import Sidebar from "@/components/Sidebar";
 import ChatWindow from "@/components/ChatWindow";
 import { CONVERSATIONS_CHANGED } from "@/utils/chatActions";
 import { PresenceContext } from "@/components/Presence";
-import { enablePush, pushActive } from "@/components/push";
+import { ensurePush } from "@/components/push";
 import type { ChatMessage, Conversation, Profile, UserInfo } from "@/types";
 
 const UNSENT_PREVIEW = "This message was unsended.";
@@ -46,12 +46,11 @@ function EmptyState() {
 
 export default function ChatApp() {
   const supabase = useMemo(() => createClient(), []);
-  // If this browser already has permission, re-register its endpoint for the
-  // signed-in user. Endpoints can rotate, and a shared device may change owner.
+  // If this browser already has permission (and the user has not turned notifications off),
+  // restore its subscription and register it for the signed-in user. Subscriptions can be lost
+  // or rotate, and a shared device may change owner.
   useEffect(() => {
-    void pushActive().then((on) => {
-      if (on) void enablePush(supabase);
-    });
+    void ensurePush(supabase);
   }, [supabase]);
   const router = useRouter();
   const searchParams = useSearchParams();
