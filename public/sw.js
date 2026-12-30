@@ -81,8 +81,8 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(networkFirst(request).catch(() => Response.error()));
 });
 
-// Web Push. The notify function sends an empty push, so the text here is generic.
-// If a JSON payload ever arrives ({ title, body, url }), it is used instead.
+// Web Push. notify sends an encrypted JSON payload: { title, body, icon, url, tag }.
+// The browser decrypts it before this handler runs.
 self.addEventListener("push", (event) => {
   let data = {};
   try {
@@ -90,17 +90,33 @@ self.addEventListener("push", (event) => {
   } catch (err) {
     data = {};
   }
+  event.waitUntil(showMessageNotification(data));
+});
+
+async function showMessageNotification(data) {
   const title = data.title || "JaText";
+  const tag = data.tag || "jatext-message";
   const options = {
     body: data.body || "New message",
-    icon: "/icon-192.png",
+    // The sender's avatar replaces the JaText logo when we have one.
+    icon: data.icon || "/icon-192.png",
     badge: "/icon-192.png",
-    tag: "jatext-message",
+    tag,
     renotify: true,
     data: { url: data.url || "/" },
   };
-  event.waitUntil(self.registration.showNotification(title, options));
-});
+
+  const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  if (windows.some((client) => client.focused)) {
+    // JaText is open and focused, so the message is already on screen. Chrome requires every
+    // push to show a notification, so show one silently and close it straight away.
+    await self.registration.showNotification(title, { ...options, silent: true });
+    const shown = await self.registration.getNotifications({ tag });
+    shown.forEach((n) => n.close());
+    return;
+  }
+  await self.registration.showNotification(title, options);
+}
 
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();

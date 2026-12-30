@@ -118,16 +118,80 @@ async function vapidHeader(endpoint: string): Promise<string> {
   return `vapid t=${header}.${payload}.${b64url(sig)}, k=${VAPID_PUBLIC}`;
 }
 
-async function sendWebPush(endpoint: string): Promise<SendResult> {
-  const res = await fetch(endpoint, {
-    method: "POST",
-    headers: {
-      Authorization: await vapidHeader(endpoint),
-      TTL: "3600",
-      Urgency: "normal",
-      "Content-Length": "0",
-    },
-  });
+function concatBytes(...parts: Uint8Array[]): Uint8Array {
+  const total = parts.reduce((n, p) => n + p.length, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) {
+    out.set(p, off);
+    off += p.length;
+  }
+  return out;
+}
+
+// Encrypts the payload for one browser subscription (RFC 8291, aes128gcm / RFC 8188).
+// The browser decrypts it in the service worker, so the text never leaves the encrypted body.
+async function encryptForBrowser(p256dh: string, auth: string, plaintext: Uint8Array): Promise<Uint8Array> {
+  const uaPublic = b64urlDecode(p256dh); // 65 bytes: 0x04 | x | y
+  const authSecret = b64urlDecode(auth); // 16 bytes
+  const uaKey = await crypto.subtle.importKey("raw", uaPublic, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  const asPair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey("raw", asPair.publicKey!));
+  const ecdh = new Uint8Array(
+    await crypto.subtle.deriveBits({ name: "ECDH", public: uaKey }, asPair.privateKey!, 256),
+  );
+  const ikmBase = await crypto.subtle.importKey("raw", ecdh, "HKDF", false, ["deriveBits"]);
+  const keyInfo = concatBytes(enc.encode("WebPush: info\0"), uaPublic, asPublic);
+  const ikm = new Uint8Array(
+    await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: authSecret, info: keyInfo }, ikmBase, 256),
+  );
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const prk = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
+  const cek = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: "HKDF", hash: "SHA-256", salt, info: enc.encode("Content-Encoding: aes128gcm\0") },
+      prk,
+      128,
+    ),
+  );
+  const nonce = new Uint8Array(
+    await crypto.subtle.deriveBits(
+      { name: "HKDF", hash: "SHA-256", salt, info: enc.encode("Content-Encoding: nonce\0") },
+      prk,
+      96,
+    ),
+  );
+  const aesKey = await crypto.subtle.importKey("raw", cek, { name: "AES-GCM" }, false, ["encrypt"]);
+  // One record. 0x02 marks the last record.
+  const padded = concatBytes(plaintext, new Uint8Array([2]));
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, aesKey, padded),
+  );
+  const recordSize = new Uint8Array([0, 0, 16, 0]); // 4096, big-endian
+  return concatBytes(salt, recordSize, new Uint8Array([asPublic.length]), asPublic, ciphertext);
+}
+
+// Sends a JSON payload (title, body, icon, url, tag) encrypted for this browser.
+async function sendWebPush(
+  endpoint: string,
+  p256dh: string | null,
+  auth: string | null,
+  payload: Record<string, string>,
+): Promise<SendResult> {
+  const headers: Record<string, string> = {
+    Authorization: await vapidHeader(endpoint),
+    TTL: "3600",
+    Urgency: "normal",
+  };
+  let body: Uint8Array | undefined;
+  if (p256dh && auth) {
+    body = await encryptForBrowser(p256dh, auth, enc.encode(JSON.stringify(payload)));
+    headers["Content-Encoding"] = "aes128gcm";
+    headers["Content-Type"] = "application/octet-stream";
+  } else {
+    headers["Content-Length"] = "0";
+  }
+  const res = await fetch(endpoint, { method: "POST", headers, body });
   const detail = res.ok ? "" : (await res.text()).slice(0, 300);
   return { status: res.status, detail };
 }
@@ -215,33 +279,44 @@ Deno.serve(async (req) => {
     );
     if (!callerId) return json({ error: "Not signed in" }, 401);
 
-    const me = await dbSelect<{ full_name: string | null; username: string | null }>(
-      `profiles?select=full_name,username&id=eq.${callerId}`,
+    const me = await dbSelect<{ full_name: string | null; username: string | null; avatar_url: string | null }>(
+      `profiles?select=full_name,username,avatar_url&id=eq.${callerId}`,
     );
     const profile = me[0];
     const senderName = profile?.full_name || (profile?.username ? `@${profile.username}` : "JaText");
+    const senderIcon = profile?.avatar_url || "";
 
     let recipients: string[] = [];
     let conversationId = "";
     let title = senderName;
-    const body = "New message";
+    let body = "New message";
+    let url = "/";
 
     if (payload.test === true) {
       // Test mode: my own devices only, so the user can check delivery.
       recipients = [callerId];
       title = "JaText";
+      body = "Test notification";
     } else {
       const messageId = payload.message_id;
       if (typeof messageId !== "string" || !UUID.test(messageId)) {
         return json({ error: "message_id is required" }, 400);
       }
-      const rows = await dbSelect<{ id: string; conversation_id: string; sender_id: string; unsent_at: string | null }>(
-        `messages?select=id,conversation_id,sender_id,unsent_at&id=eq.${messageId}`,
-      );
+      const rows = await dbSelect<{
+        id: string;
+        conversation_id: string;
+        sender_id: string;
+        unsent_at: string | null;
+        content: string | null;
+      }>(`messages?select=id,conversation_id,sender_id,unsent_at,content&id=eq.${messageId}`);
       const msg = rows[0];
       if (!msg || msg.sender_id !== callerId) return json({ error: "Not allowed" }, 403);
       if (msg.unsent_at) return json({ sent: 0, devices: 0, results: [] });
       conversationId = msg.conversation_id;
+      // The message text is the notification body. Long messages are cut for the notification.
+      const text = (msg.content ?? "").replace(/\s+/g, " ").trim();
+      body = text.length > 0 ? (text.length > 140 ? `${text.slice(0, 139)}…` : text) : "New message";
+      url = `/?c=${msg.conversation_id}`;
 
       const parts = await dbSelect<{ user_id: string }>(
         `conversation_participants?select=user_id&conversation_id=eq.${msg.conversation_id}&user_id=neq.${callerId}`,
@@ -268,9 +343,12 @@ Deno.serve(async (req) => {
     }
     if (recipients.length === 0) return json({ sent: 0, devices: 0, results: [] });
 
-    const subs = await dbSelect<{ id: string; platform: string; endpoint: string }>(
-      `push_subscriptions?select=id,platform,endpoint&user_id=in.(${recipients.join(",")})`,
+    const subs = await dbSelect<{ id: string; platform: string; endpoint: string; p256dh: string | null; auth: string | null }>(
+      `push_subscriptions?select=id,platform,endpoint,p256dh,auth&user_id=in.(${recipients.join(",")})`,
     );
+    // The web payload is what the service worker shows: sender, text, avatar and the chat to open.
+    const webPayload: Record<string, string> = { title, body, url, tag: `jatext-${conversationId || "test"}` };
+    if (senderIcon) webPayload.icon = senderIcon;
 
     const results: { platform: string; status: number; detail: string }[] = [];
     await Promise.all(
@@ -279,7 +357,7 @@ Deno.serve(async (req) => {
           const r =
             s.platform === "android"
               ? await sendFcm(s.endpoint, title, body, conversationId)
-              : await sendWebPush(s.endpoint);
+              : await sendWebPush(s.endpoint, s.p256dh, s.auth, webPayload);
           results.push({ platform: s.platform, status: r.status, detail: r.detail });
           if (r.status === 404 || r.status === 410) {
             // The device unsubscribed or the app was uninstalled: forget it.
