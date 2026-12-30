@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
-  CircleDashed,
   Image as ImageIcon,
   MessageSquareText,
   Phone,
@@ -66,7 +65,7 @@ export default function Sidebar({
     <nav className="hidden w-[68px] shrink-0 flex-col items-center gap-2 border-r border-white/70 bg-white/65 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-[max(2.75rem,env(safe-area-inset-top))] shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#101216]/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_8px_32px_rgba(0,0,0,0.45)] md:flex">
       <RailButton label="Chats" icon={<MessageSquareText size={20} />} active />
       <RailButton label="Calls" icon={<Phone size={20} />} soon />
-      <RailButton label="Communities" icon={<CircleDashed size={20} />} soon />
+      <RailButton label="Communities" icon={<StatusIcon size={20} />} soon />
       <RailButton label="People" icon={<Users size={20} />} soon />
       <div className="my-1.5 h-px w-7 bg-black/10 dark:bg-white/10" />
       <div className="mt-auto" />
@@ -192,6 +191,28 @@ export default function Sidebar({
       )}
     </aside>
     </>
+  );
+}
+
+/**
+ * Status icon for the rail: an outer ring broken into three arcs, around a small inner ring.
+ * Drawn to match the reference icon. Uses currentColor, so it follows the rail colors.
+ */
+function StatusIcon({ size = 20 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      aria-hidden
+    >
+      <circle cx="12" cy="12" r="8.6" strokeDasharray="14 3.5" transform="rotate(-60 12 12)" />
+      <circle cx="12" cy="12" r="3.4" />
+    </svg>
   );
 }
 
