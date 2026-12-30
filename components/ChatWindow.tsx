@@ -13,7 +13,6 @@ import {
   ArrowUp,
   AudioLines,
   Check,
-  CheckCheck,
   ChevronRight,
   CircleAlert,
   Copy,
@@ -1216,17 +1215,6 @@ export default function ChatWindow({
                   : null
               : null;
 
-          // This message's own receipt: double tick grey when the other person has it,
-          // bright when they have read it. Nothing until the device has the message.
-          const tick: "read" | "delivered" | null =
-            mine && !m.pending && !m.failed && !m.unsent_at && sentAt > 0
-              ? otherMarks.read >= sentAt
-                ? "read"
-                : otherMarks.delivered >= sentAt
-                  ? "delivered"
-                  : null
-              : null;
-
           const prevGap = prev
             ? cd.getTime() - new Date(prev.created_at).getTime() > THIRTY_MIN ||
               startOfLocal(new Date(prev.created_at)) !== startOfLocal(cd)
@@ -1357,16 +1345,6 @@ export default function ChatWindow({
                     <span className="float-right ml-3 mt-1 flex translate-y-px items-center gap-1 text-[11px] leading-none">
                       {starredIds.has(id) && <Star size={11} fill="currentColor" className="opacity-60" />}
                       <span className="opacity-60">{timeShort(m.created_at)}</span>
-                      {tick && (
-                        <CheckCheck
-                          key={tick}
-                          size={14}
-                          aria-label={tick === "read" ? "Read" : "Delivered"}
-                          className={`animate-[jatext-pop-in_0.2s_ease-out] ${
-                            tick === "read" ? "text-[#B5F0FF]" : "text-white/75"
-                          }`}
-                        />
-                      )}
                     </span>
                   </div>
                   {m.failed && (
@@ -1383,10 +1361,6 @@ export default function ChatWindow({
                       key={receipt}
                       className="mt-0.5 flex animate-[jatext-pop-in_0.2s_ease-out] items-center justify-end gap-1 text-[11px] font-medium"
                     >
-                      <CheckCheck
-                        size={13}
-                        className={receipt === "read" ? "text-[#007AFF]" : "text-black/40 dark:text-white/50"}
-                      />
                       <span
                         className={receipt === "read" ? "text-[#007AFF]" : "text-black/45 dark:text-white/50"}
                       >

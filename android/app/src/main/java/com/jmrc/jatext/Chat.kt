@@ -59,7 +59,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.DoneAll
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.material.icons.filled.ChevronRight
@@ -927,32 +926,6 @@ fun ChatScreen(
                                                     Icon(Icons.Filled.Star, contentDescription = "Starred", tint = meta, modifier = Modifier.size(11.dp))
                                                     Spacer(Modifier.width(3.dp))
                                                 }
-                                                // Each of my messages gets its own tick: grey when the other person has it,
-                                                // bright when they have read it. Nothing shows until the device has the message.
-                                                val tickMs = parseMs(b.createdAt)
-                                                val tick: String? = when {
-                                                    !mine || b.pending || b.failed || b.unsent || tickMs <= 0L -> null
-                                                    otherMarks.read > 0L && otherMarks.read >= tickMs -> "read"
-                                                    otherMarks.delivered > 0L && otherMarks.delivered >= tickMs -> "delivered"
-                                                    else -> null
-                                                }
-                                                AnimatedContent(
-                                                    targetState = tick,
-                                                    transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) },
-                                                    label = "bubbleTick",
-                                                ) { t ->
-                                                    if (t != null) {
-                                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                                            Icon(
-                                                                Icons.Filled.DoneAll,
-                                                                contentDescription = if (t == "read") "Read" else "Delivered",
-                                                                tint = if (t == "read") Color(0xFFB5F0FF) else Color.White.copy(alpha = 0.7f),
-                                                                modifier = Modifier.size(13.dp),
-                                                            )
-                                                            Spacer(Modifier.width(3.dp))
-                                                        }
-                                                    }
-                                                }
                                                 Text(timeText(parseMs(b.createdAt)), fontSize = 11.sp, color = meta)
                                             }
                                         }
@@ -978,13 +951,6 @@ fun ChatScreen(
                             ) { r ->
                                 if (r != null) {
                                     Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            Icons.Filled.DoneAll,
-                                            contentDescription = null,
-                                            tint = if (r == "read") Blue else muted,
-                                            modifier = Modifier.size(13.dp),
-                                        )
-                                        Spacer(Modifier.width(3.dp))
                                         Text(
                                             if (r == "read") "Read" else "Delivered",
                                             fontSize = 11.sp,
