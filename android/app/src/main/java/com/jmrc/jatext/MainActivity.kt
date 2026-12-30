@@ -1,11 +1,14 @@
 package com.jmrc.jatext
 
+import android.Manifest
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
@@ -20,8 +23,14 @@ import androidx.compose.ui.Modifier
 class MainActivity : ComponentActivity() {
     private val vm: AppViewModel by viewModels()
 
+    // Result of the one-time notification prompt. Granted means register this device.
+    private val notificationPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { Push.register(this) }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Push.createChannel(this)
         // Dark status and nav bars that match the canvas, with the clock visible.
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val dark = vm.isDark(systemDark)
@@ -54,6 +63,17 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vm.updater.resumeIfPending(this)
+        askNotificationsOnce()
+    }
+
+    // Android 13+ shows the permission prompt once, after sign-in. Later changes happen in system Settings.
+    private fun askNotificationsOnce() {
+        if (vm.auth != AuthState.SignedIn) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || Push.canPost(this)) return
+        val prefs = getSharedPreferences("jatext", MODE_PRIVATE)
+        if (prefs.getBoolean("notification_prompt_shown", false)) return
+        prefs.edit().putBoolean("notification_prompt_shown", true).apply()
+        notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     // Presence follows the foreground: leaving it shows me offline, returning shows me online.
