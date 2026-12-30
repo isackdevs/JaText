@@ -4,6 +4,7 @@ import io.github.jan.supabase.auth.Auth
 import io.github.jan.supabase.auth.ExternalAuthAction
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.createSupabaseClient
+import io.github.jan.supabase.functions.Functions
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
@@ -42,6 +43,7 @@ val supabase = createSupabaseClient(
     install(Postgrest)
     install(Realtime)
     install(Storage)
+    install(Functions)
 }
 
 // Rows mirror the tables in supabase/schema.sql. Every nullable column has a
@@ -286,6 +288,7 @@ object Repo {
         supabase.from("messages")
             .insert(NewMessage(conversationId, senderId, content, replyTo, forwarded)) { select() }
             .decodeSingle<MessageRow>()
+            .also { Push.notifyRecipients(it.id) }
 
     /** Unsend for everyone: the row stays, its content is cleared, and every user sees the notice. */
     suspend fun unsendMessage(id: String) {

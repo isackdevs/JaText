@@ -22,6 +22,7 @@ import io.github.jan.supabase.realtime.decodeRecord
 import io.github.jan.supabase.realtime.channel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class ConvUi(
     val id: String,
@@ -69,6 +70,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     is SessionStatus.Authenticated -> {
                         runCatching { supabase.realtime.setAuth(status.session.accessToken) }
                         refresh()
+                        Push.register(getApplication<Application>())
                     }
                     is SessionStatus.NotAuthenticated -> {
                         rtJob?.cancel()
@@ -284,6 +286,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun signOut() {
         viewModelScope.launch {
+            // Stop this device getting the account's notifications. Capped so sign-out never hangs on FCM.
+            withTimeoutOrNull(4_000) { Push.unregister() }
             runCatching { supabase.auth.signOut() }
             // sessionStatus emits NotAuthenticated and the collector resets state.
         }
