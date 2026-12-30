@@ -1,8 +1,12 @@
+import { useIsOnline } from "@/components/Presence";
+
 interface AvatarProps {
   src?: string | null;
   name: string;
   size?: number;
   className?: string;
+  /** When set, shows the online dot for this user id. */
+  presenceId?: string | null;
 }
 
 export default function Avatar({
@@ -10,7 +14,9 @@ export default function Avatar({
   name,
   size = 40,
   className = "",
+  presenceId,
 }: AvatarProps) {
+  const online = useIsOnline(presenceId);
   const initials = name
     .trim()
     .split(/\s+/)
@@ -19,25 +25,52 @@ export default function Avatar({
     .join("")
     .toUpperCase();
 
-  if (src) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={src}
-        alt={name}
-        referrerPolicy="no-referrer"
-        className={`shrink-0 rounded-full object-cover ${className}`}
-        style={{ width: size, height: size }}
-      />
-    );
-  }
-
-  return (
+  const avatar = src ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={src}
+      alt={name}
+      referrerPolicy="no-referrer"
+      className={`shrink-0 rounded-full object-cover ${className}`}
+      style={{ width: size, height: size }}
+    />
+  ) : (
     <div
       className={`flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-slate-400 to-slate-500 font-semibold text-white ${className}`}
       style={{ width: size, height: size, fontSize: Math.round(size * 0.38) }}
     >
       {initials || "?"}
     </div>
+  );
+
+  if (!presenceId) return avatar;
+
+  // The dot sits at the bottom right, cut into the picture by a ring in the
+  // surrounding background colour. Green is online; a hollow grey ring is offline.
+  // Both states cross-fade and scale, so a change animates.
+  const dot = Math.max(9, Math.round(size * 0.3));
+  return (
+    <span className="relative inline-flex shrink-0" style={{ width: size, height: size }}>
+      {avatar}
+      <span
+        title={online ? "Online" : "Offline"}
+        aria-label={online ? "Online" : "Offline"}
+        className="pointer-events-none absolute bottom-0 right-0 rounded-full bg-white ring-[2px] ring-white dark:bg-[#101216] dark:ring-[#101216]"
+        style={{ width: dot + 4, height: dot + 4 }}
+      >
+        <span
+          className={`absolute left-0.5 top-0.5 rounded-full bg-[#31D158] transition-[opacity,transform] duration-300 ease-out ${
+            online ? "scale-100 opacity-100" : "scale-50 opacity-0"
+          }`}
+          style={{ width: dot, height: dot }}
+        />
+        <span
+          className={`absolute left-0.5 top-0.5 rounded-full border-[2.5px] border-[#8E8E93] bg-[#101216] transition-[opacity,transform] duration-300 ease-out ${
+            online ? "scale-50 opacity-0" : "scale-100 opacity-100"
+          }`}
+          style={{ width: dot, height: dot }}
+        />
+      </span>
+    </span>
   );
 }

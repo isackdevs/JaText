@@ -7,6 +7,7 @@ import { createClient } from "@/utils/supabase/client";
 import Sidebar from "@/components/Sidebar";
 import ChatWindow from "@/components/ChatWindow";
 import { CONVERSATIONS_CHANGED } from "@/utils/chatActions";
+import { PresenceContext } from "@/components/Presence";
 import type { ChatMessage, Conversation, Profile, UserInfo } from "@/types";
 
 const UNSENT_PREVIEW = "This message was unsended.";
@@ -56,6 +57,8 @@ export default function ChatApp() {
   const [ready, setReady] = useState(false);
   // My id for realtime handlers that cannot read state.
   const meId = useRef<string | null>(null);
+  // Users online right now (realtime presence), for the avatar dots.
+  const [onlineIds, setOnlineIds] = useState<ReadonlySet<string>>(new Set());
 
   // Auth guard + conversation load. Reused for background resync.
   const loadAll = useCallback(async () => {
@@ -456,11 +459,33 @@ export default function ChatApp() {
     [select]
   );
 
+  // Presence: I am online while my realtime socket is open. Closing the app or
+  // tab (or the phone backgrounding it) drops the socket, so I go offline.
+  const uid = user?.id;
+  useEffect(() => {
+    if (!uid) return;
+    const channel = supabase.channel("online", {
+      config: { presence: { key: uid } },
+    });
+    channel.on("presence", { event: "sync" }, () => {
+      setOnlineIds(new Set(Object.keys(channel.presenceState())));
+    });
+    channel.subscribe((status) => {
+      if (status === "SUBSCRIBED") {
+        void channel.track({ user_id: uid, online_at: new Date().toISOString() });
+      }
+    });
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [supabase, uid]);
+
   if (!ready || !user) return <LoadingScreen />;
 
   const activeConversation = conversations.find((c) => c.id === activeId);
 
   return (
+    <PresenceContext.Provider value={onlineIds}>
     <div className="flex h-dvh overflow-hidden">
       <div className="pointer-events-none fixed inset-0">
         <div className="absolute -left-32 -top-32 h-96 w-96 rounded-full bg-blue-300/25 blur-3xl dark:bg-blue-500/10" />
@@ -506,5 +531,6 @@ export default function ChatApp() {
         )}
       </section>
     </div>
+    </PresenceContext.Provider>
   );
 }
