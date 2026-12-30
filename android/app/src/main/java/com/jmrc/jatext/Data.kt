@@ -60,6 +60,15 @@ data class ProfileRow(
     val banner_url: String? = null,
 )
 
+/** The other person's receipt marks in a chat. Times are server ISO strings. */
+@Serializable
+data class ParticipantMarks(
+    val conversation_id: String? = null,
+    val user_id: String? = null,
+    val last_delivered_at: String? = null,
+    val last_read_at: String? = null,
+)
+
 @Serializable
 data class ParticipantRow(
     val conversation_id: String,
@@ -245,6 +254,27 @@ object Repo {
             order("created_at", Order.ASCENDING)
             limit(100)
         }.decodeList<MessageRow>()
+
+    /** The other person's delivered and read marks in a chat. */
+    suspend fun otherMarks(conversationId: String, meId: String): ParticipantMarks? =
+        supabase.from("conversation_participants").select(
+            Columns.raw("conversation_id, user_id, last_delivered_at, last_read_at")
+        ) {
+            filter {
+                eq("conversation_id", conversationId)
+                neq("user_id", meId)
+            }
+        }.decodeSingleOrNull<ParticipantMarks>()
+
+    /** I have the chat open: everything in it has been read (and delivered). */
+    suspend fun markRead(conversationId: String) {
+        supabase.postgrest.rpc("mark_read", buildJsonObject { put("p_conv", conversationId) })
+    }
+
+    /** A message reached this device. Null means every chat (app start). */
+    suspend fun markDelivered(conversationId: String?) {
+        supabase.postgrest.rpc("mark_delivered", buildJsonObject { put("p_conv", conversationId) })
+    }
 
     suspend fun sendMessage(
         conversationId: String,

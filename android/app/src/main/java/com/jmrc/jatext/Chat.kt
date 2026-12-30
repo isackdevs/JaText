@@ -59,6 +59,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CheckCircle
@@ -192,6 +195,11 @@ private const val UNDO_MS = 5000
 private const val MENU_OUT_MS = 160L
 private const val UNSENT_TEXT = "This message was unsended."
 
+/** The other person's delivered and read times in ms. 0 means none yet. */
+private data class ReceiptMarks(val delivered: Long = 0L, val read: Long = 0L)
+
+private fun markMs(iso: String?): Long = if (iso == null) 0L else parseMs(iso)
+
 /** An unsend waiting out its undo window. [token] makes each request unique. */
 private data class PendingUnsend(
     val ids: List<String>,
@@ -273,6 +281,8 @@ fun ChatScreen(
     val selected = remember(conv.id) { mutableStateListOf<String>() }
     var unsend by remember(conv.id) { mutableStateOf<UnsendFlow?>(null) }
     var pending by remember(conv.id) { mutableStateOf<PendingUnsend?>(null) }
+    // The other person's receipt marks for this chat. Drives Delivered and Read.
+    var otherMarks by remember(conv.id) { mutableStateOf(ReceiptMarks()) }
     var forwardText by remember(conv.id) { mutableStateOf<String?>(null) }
     // Undo bar wording: true when the pending unsend is for everyone.
     var undoEveryone by remember(conv.id) { mutableStateOf(false) }
@@ -387,7 +397,19 @@ fun ChatScreen(
         starIds.clear()
         starIds.addAll(runCatching { Repo.starredIds() }.getOrDefault(emptyList()))
         sanction = runCatching { Repo.activeSanction() }.getOrNull()
+        runCatching { Repo.otherMarks(conv.id, me.id) }.getOrNull()?.let {
+            otherMarks = ReceiptMarks(markMs(it.last_delivered_at), markMs(it.last_read_at))
+        }
         loaded = true
+    }
+
+    // Reading: while this chat is on screen, mark it read. On load, on each new
+    // message, and when the app comes back to the foreground.
+    LaunchedEffect(conv.id, loaded, bubbles.size) {
+        if (loaded) runCatching { Repo.markRead(conv.id) }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (loaded) scope.launch { runCatching { Repo.markRead(conv.id) } }
     }
 
     // Whether I have blocked this person. Re-read on open and after any block change.
@@ -422,6 +444,9 @@ fun ChatScreen(
             table = "messages"
         }
         val typing = ch.broadcastFlow<JsonObject>(event = "typing")
+        val marks = ch.postgresChangeFlow<PostgresAction.Update>(schema = "public") {
+            table = "conversation_participants"
+        }
 
         var hideJob: Job? = null
         launch {
@@ -449,6 +474,17 @@ fun ChatScreen(
             deletes.collect { action ->
                 val id = action.oldRecord["id"]?.jsonPrimitive?.content ?: return@collect
                 bubbles.removeAll { it.serverId == id }
+            }
+        }
+        // The other person's marks: their delivered and read times for this chat.
+        launch {
+            marks.collect { action ->
+                val r = action.decodeRecord<ParticipantMarks>()
+                if (r.conversation_id != conv.id || r.user_id == me.id) return@collect
+                otherMarks = ReceiptMarks(
+                    delivered = maxOf(otherMarks.delivered, markMs(r.last_delivered_at)),
+                    read = maxOf(otherMarks.read, markMs(r.last_read_at)),
+                )
             }
         }
         launch {
@@ -527,6 +563,8 @@ fun ChatScreen(
             // Blocked: I do not see their messages.
             !(blockedByMe && it.senderId == other.id)
     }.reversed()
+    // The newest message of mine that was actually sent carries the Delivered or Read line.
+    val statusId = rev.firstOrNull { it.senderId == me.id && !it.pending && !it.failed && !it.unsent }?.let { idOf(it) }
 
     // Scroll to a message in this chat and flash its ring. No-op if it is not loaded.
     fun jumpToMessage(id: String) {
@@ -834,48 +872,101 @@ fun ChatScreen(
                                     },
                                 )
                                 .padding(horizontal = 14.dp, vertical = 8.dp)
-                            Box(bubbleModifier) {
-                                Column {
-                                    val meta = if (mine) Color.White.copy(alpha = 0.78f) else muted
-                                    if (b.forwarded && !b.unsent) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(Icons.Filled.Forward, contentDescription = null, tint = meta, modifier = Modifier.size(11.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Forwarded", fontSize = 11.sp, fontStyle = FontStyle.Italic, color = meta)
-                                        }
-                                    }
-                                    // Text, then a footer with the star and time at the bottom right.
-                                    Row(verticalAlignment = Alignment.Bottom) {
-                                        Text(
-                                            if (b.unsent) UNSENT_TEXT else b.content,
-                                            fontSize = 15.sp,
-                                            fontStyle = if (b.unsent) FontStyle.Italic else FontStyle.Normal,
-                                            color = when {
-                                                b.unsent -> muted
-                                                mine -> Color.White
-                                                else -> MaterialTheme.colorScheme.onSurface
-                                            },
-                                            modifier = Modifier.weight(1f, fill = false),
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            if (id in starIds) {
-                                                Icon(Icons.Filled.Star, contentDescription = "Starred", tint = meta, modifier = Modifier.size(11.dp))
-                                                Spacer(Modifier.width(3.dp))
-                                            }
-                                            Text(timeText(parseMs(b.createdAt)), fontSize = 11.sp, color = meta)
-                                        }
+                            val sentMs = parseMs(b.createdAt)
+                            val receipt: String? = when {
+                                !mine || b.pending || b.failed || idOf(b) != statusId || sentMs <= 0L -> null
+                                otherMarks.read > 0L && otherMarks.read >= sentMs -> "read"
+                                otherMarks.delivered > 0L && otherMarks.delivered >= sentMs -> "delivered"
+                                else -> null
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                AnimatedVisibility(
+                                    visible = mine && b.failed,
+                                    enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.6f),
+                                    exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.6f),
+                                ) {
+                                    // Red ! left of a message that did not send. Tap it to retry.
+                                    Box(
+                                        Modifier
+                                            .padding(end = 6.dp)
+                                            .size(18.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFEF4444))
+                                            .clickable { send(b.content, b.key, b.replyTo) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text("!", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
                                     }
                                 }
+                                Box(bubbleModifier) {
+                                    Column {
+                                        val meta = if (mine) Color.White.copy(alpha = 0.78f) else muted
+                                        if (b.forwarded && !b.unsent) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(Icons.Filled.Forward, contentDescription = null, tint = meta, modifier = Modifier.size(11.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Forwarded", fontSize = 11.sp, fontStyle = FontStyle.Italic, color = meta)
+                                            }
+                                        }
+                                        // Text, then a footer with the star and time at the bottom right.
+                                        Row(verticalAlignment = Alignment.Bottom) {
+                                            Text(
+                                                if (b.unsent) UNSENT_TEXT else b.content,
+                                                fontSize = 15.sp,
+                                                fontStyle = if (b.unsent) FontStyle.Italic else FontStyle.Normal,
+                                                color = when {
+                                                    b.unsent -> muted
+                                                    mine -> Color.White
+                                                    else -> MaterialTheme.colorScheme.onSurface
+                                                },
+                                                modifier = Modifier.weight(1f, fill = false),
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                if (id in starIds) {
+                                                    Icon(Icons.Filled.Star, contentDescription = "Starred", tint = meta, modifier = Modifier.size(11.dp))
+                                                    Spacer(Modifier.width(3.dp))
+                                                }
+                                                Text(timeText(parseMs(b.createdAt)), fontSize = 11.sp, color = meta)
+                                            }
+                                        }
+                                    }
+                            }
                             }
                             if (b.failed) {
                                 Text(
-                                    "Not delivered. Tap to retry.",
+                                    "Not sent. Try again?",
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    fontWeight = FontWeight.SemiBold,
                                     color = Color(0xFFEF4444),
-                                    modifier = Modifier.padding(top = 2.dp),
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .clickable { send(b.content, b.key, b.replyTo) },
                                 )
+                            }
+                            // Delivered or Read under my newest sent message. The label cross-fades.
+                            AnimatedContent(
+                                targetState = receipt,
+                                transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) },
+                                label = "receipt",
+                            ) { r ->
+                                if (r != null) {
+                                    Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            Icons.Filled.DoneAll,
+                                            contentDescription = null,
+                                            tint = if (r == "read") Blue else muted,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Spacer(Modifier.width(3.dp))
+                                        Text(
+                                            if (r == "read") "Read" else "Delivered",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (r == "read") Blue else muted,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
