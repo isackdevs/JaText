@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ImagePlus, X } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import {
+  MAX_REASON_CHARS,
+  MAX_REASON_WORDS,
   MIN_REASON_WORDS,
   REPORT_IMAGE_MAX,
   wordCount,
@@ -15,7 +17,7 @@ const btnPrimary =
   "h-11 flex-1 rounded-2xl bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-[15px] font-semibold text-white shadow-[0_2px_10px_rgba(0,122,255,0.30)] transition-transform active:scale-[0.97] disabled:opacity-40";
 
 /**
- * Report a person from their chat. Needs a reason of at least 10 words and takes an
+ * Report a person from their chat. Needs a reason of 10 to 200 words and takes an
  * optional image. The database records it, and the reporter gets a thank-you notice.
  */
 export default function ReportUserModal({
@@ -41,7 +43,8 @@ export default function ReportUserModal({
   const [leaving, setLeaving] = useState(false);
 
   const words = wordCount(reason);
-  const enough = words >= MIN_REASON_WORDS;
+  const tooLong = words > MAX_REASON_WORDS;
+  const enough = words >= MIN_REASON_WORDS && !tooLong;
 
   useEffect(() => {
     return () => {
@@ -130,17 +133,21 @@ export default function ReportUserModal({
         <textarea
           value={reason}
           onChange={(e) => setReason(e.target.value)}
-          maxLength={1000}
+          maxLength={MAX_REASON_CHARS}
           rows={5}
-          placeholder="What happened? Please write at least 10 words."
+          placeholder="What happened? Write 10 to 200 words."
           className="mt-4 w-full resize-none rounded-2xl bg-black/5 px-3.5 py-3 text-[14px] text-[#1D1D1F] outline-none placeholder:text-black/35 focus:ring-2 focus:ring-[#007AFF]/40 dark:bg-white/10 dark:text-white dark:placeholder:text-white/35"
         />
         <div
           className={`mt-1.5 text-right text-[12px] transition-colors ${
-            enough ? "text-[#007AFF]" : "text-black/45 dark:text-white/45"
+            tooLong
+              ? "text-[#FF3B30]"
+              : enough
+                ? "text-[#007AFF]"
+                : "text-black/45 dark:text-white/45"
           }`}
         >
-          {words}/{MIN_REASON_WORDS} words
+          {words}/{MAX_REASON_WORDS} words{!enough && !tooLong ? ` (at least ${MIN_REASON_WORDS})` : ""}
         </div>
 
         <input

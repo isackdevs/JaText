@@ -302,6 +302,10 @@ begin
       returning id into conv_id;
     insert into public.conversation_participants (conversation_id, user_id)
       values (conv_id, me), (conv_id, other_user);
+  else
+    -- Opening a chat I had deleted shows it again. Old messages stay hidden for me.
+    update public.conversation_participants set hidden_at = null
+    where conversation_id = conv_id and user_id = me;
   end if;
 
   return conv_id;
@@ -1009,9 +1013,10 @@ begin
   where cp.user_id = v_me and cp2.user_id = p_user
   limit 1;
   if v_conv is null then raise exception 'You can only report people you chat with'; end if;
-  if char_length(v_reason) > 1000 then raise exception 'Keep the reason under 1000 characters'; end if;
+  if char_length(v_reason) > 4000 then raise exception 'Keep the reason under 4000 characters'; end if;
   v_words := coalesce(array_length(regexp_split_to_array(v_reason, '\s+'), 1), 0);
   if v_words < 10 then raise exception 'Write at least 10 words about why you are reporting this person'; end if;
+  if v_words > 200 then raise exception 'Keep the reason to 200 words or fewer'; end if;
 
   begin
     insert into public.message_reports
@@ -1037,6 +1042,9 @@ $$;
 
 -- Clear chat: every message in the chat is removed; the chat itself stays.
 -- Delete chat: the chat and all its messages are removed.
+-- Delete chat (for me only) hides the chat on my side. A new message brings it back.
+alter table public.conversation_participants add column if not exists hidden_at timestamptz;
+
 -- Clear chat (for me only): hide every message in the chat for my side. The other person keeps theirs.
 create or replace function public.clear_conversation(p_conv uuid)
 returns void
@@ -1063,15 +1071,41 @@ set search_path = public
 as $$
 begin
   if not public.is_participant(p_conv) then raise exception 'Not allowed'; end if;
-  delete from public.conversation_participants
+  -- Hide what is there now for me, and drop the chat from my list.
+  insert into public.message_hides (user_id, message_id)
+  select auth.uid(), m.id from public.messages m
+  where m.conversation_id = p_conv
+  on conflict (user_id, message_id) do nothing;
+  update public.conversation_participants set hidden_at = now()
   where conversation_id = p_conv and user_id = auth.uid();
+  -- Nobody still has it: remove the chat and its messages.
   if not exists (
-    select 1 from public.conversation_participants where conversation_id = p_conv
+    select 1 from public.conversation_participants
+    where conversation_id = p_conv and hidden_at is null
   ) then
     delete from public.conversations where id = p_conv;
   end if;
 end;
 $$;
+
+-- A new message brings a hidden chat back for everyone who hid it. Their old messages stay hidden.
+create or replace function public.unhide_on_new_message()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  update public.conversation_participants set hidden_at = null
+  where conversation_id = new.conversation_id and hidden_at is not null;
+  return new;
+end;
+$$;
+
+drop trigger if exists messages_unhide_chats on public.messages;
+create trigger messages_unhide_chats
+  after insert on public.messages
+  for each row execute function public.unhide_on_new_message();
 
 revoke all on function public.i_blocked(uuid) from public, anon;
 revoke all on function public.i_blocked_in(uuid) from public, anon;

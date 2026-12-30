@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { MessageCircle } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
@@ -92,10 +92,18 @@ export default function ChatApp() {
       // Every participant row of conversations I belong to (RLS scopes this).
       const { data: participantRows } = await supabase
         .from("conversation_participants")
-        .select("conversation_id, user_id");
+        .select("conversation_id, user_id, hidden_at");
 
       const rows = participantRows ?? [];
-      const convIds = Array.from(new Set(rows.map((r) => r.conversation_id)));
+      // Chats I deleted stay out of my list until someone writes to them again.
+      const hiddenForMe = new Set(
+        rows
+          .filter((r) => r.user_id === user.id && r.hidden_at)
+          .map((r) => r.conversation_id)
+      );
+      const convIds = Array.from(new Set(rows.map((r) => r.conversation_id))).filter(
+        (id) => !hiddenForMe.has(id)
+      );
       const loaded: Conversation[] = [];
 
       if (convIds.length > 0) {
@@ -251,6 +259,12 @@ export default function ChatApp() {
   }, [supabase]);
 
   // Sidebar previews stay live: any new message updates the row and re-sorts.
+  // Chats in the list right now, read by the realtime handler below.
+  const knownIds = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    knownIds.current = new Set(conversations.map((c) => c.id));
+  }, [conversations]);
+
   useEffect(() => {
     const channel = supabase
       .channel("sidebar-messages")
@@ -259,6 +273,11 @@ export default function ChatApp() {
         { event: "INSERT", schema: "public", table: "messages" },
         (payload) => {
           const m = payload.new as ChatMessage;
+          // A chat I had deleted comes back when someone writes to it: reload the list.
+          if (!m.conversation_id || !knownIds.current.has(m.conversation_id)) {
+            void loadAll();
+            return;
+          }
           setConversations((prev) => {
             const next = prev.map((c) =>
               c.id === m.conversation_id
@@ -287,7 +306,7 @@ export default function ChatApp() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [supabase]);
+  }, [supabase, loadAll]);
 
   // Profile updates propagate instantly to everyone: names, usernames, and
   // avatars refresh live in chat rows, the header, and the footer.

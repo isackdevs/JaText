@@ -132,6 +132,9 @@ export default function ChatWindow({
   const [notice, setNotice] = useState<string | null>(null);
   // Chat actions menu (top right), search, report, confirmations, and blocks.
   const [actionsOpen, setActionsOpen] = useState(false);
+  // Where the ⋮ button sits on screen, so the menu opens right under it.
+  const [actionsPos, setActionsPos] = useState<{ top: number; right: number } | null>(null);
+  const moreRef = useRef<HTMLButtonElement>(null);
   const [actionsLeaving, setActionsLeaving] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
@@ -1006,8 +1009,17 @@ export default function ChatWindow({
             <ArrowLeft size={19} />
           </button>
           <button
+            ref={moreRef}
             type="button"
-            onClick={() => (actionsOpen ? closeActions() : setActionsOpen(true))}
+            onClick={() => {
+              if (actionsOpen) {
+                closeActions();
+                return;
+              }
+              const r = moreRef.current?.getBoundingClientRect();
+              setActionsPos(r ? { top: r.bottom + 8, right: window.innerWidth - r.right } : null);
+              setActionsOpen(true);
+            }}
             title="More"
             aria-expanded={actionsOpen}
             className={`${sideBtn} absolute right-0 top-0.5`}
@@ -1411,8 +1423,12 @@ export default function ChatWindow({
             }}
           />
           <div
-            style={{ transformOrigin: "top right" }}
-            className={`absolute right-3 top-[calc(max(2.5rem,env(safe-area-inset-top))+3.5rem)] z-30 w-60 overflow-hidden rounded-2xl border border-black/5 bg-white/92 py-1 shadow-[0_18px_50px_rgba(0,0,0,0.22)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1c1f24]/95 ${
+            style={{
+              top: actionsPos?.top ?? 0,
+              right: actionsPos?.right ?? 0,
+              transformOrigin: "top right",
+            }}
+            className={`fixed z-30 w-60 overflow-hidden rounded-2xl border border-black/5 bg-white/92 py-1 shadow-[0_18px_50px_rgba(0,0,0,0.22)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1c1f24]/95 ${
               actionsLeaving
                 ? "animate-[jatext-fade-out_0.16s_ease-in_forwards]"
                 : "animate-[jatext-pop-in_0.18s_ease-out]"

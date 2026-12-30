@@ -59,7 +59,12 @@ data class ProfileRow(
 )
 
 @Serializable
-data class ParticipantRow(val conversation_id: String, val user_id: String)
+data class ParticipantRow(
+    val conversation_id: String,
+    val user_id: String,
+    /** Set when I deleted this chat for me. Cleared again when someone writes to it. */
+    val hidden_at: String? = null,
+)
 
 @Serializable
 data class ConversationRow(val id: String, val last_message_at: String)
@@ -384,7 +389,7 @@ object Repo {
             order("created_at", Order.DESCENDING)
         }.decodeList<BlockedRow>()
 
-    /** Report a person. [reason] needs at least 10 words; the database checks it too. */
+    /** Report a person. [reason] needs 10 to 200 words; the database checks it too. */
     suspend fun reportUser(uid: String, reason: String, attachment: String?) {
         supabase.postgrest.rpc("report_user", buildJsonObject {
             put("p_user", uid)

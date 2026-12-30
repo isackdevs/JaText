@@ -16,6 +16,12 @@ export function notifyConversationsChanged() {
 /** A person report needs at least this many words. The database checks the same rule. */
 export const MIN_REASON_WORDS = 10;
 
+/** A person report can be at most this many words. The database checks the same rule. */
+export const MAX_REASON_WORDS = 200;
+
+/** Longest report text in characters, so 200 words always fit. The database checks this too. */
+export const MAX_REASON_CHARS = 4000;
+
 /** Largest image accepted as report evidence. */
 export const REPORT_IMAGE_MAX = 5 * 1024 * 1024;
 
