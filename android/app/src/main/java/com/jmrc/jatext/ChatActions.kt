@@ -70,6 +70,8 @@ import kotlinx.coroutines.launch
 // Every surface and every button animates in and out.
 
 private const val MIN_REASON_WORDS = 10
+private const val MAX_REASON_WORDS = 200
+private const val MAX_REASON_CHARS = 4000
 private const val REPORT_IMAGE_MAX_BYTES = 5 * 1024 * 1024
 private val RedAction = Color(0xFFEF4444)
 
@@ -390,7 +392,7 @@ fun ChatSearchDialog(
 }
 
 /**
- * Report another person. The reason needs at least 10 words. An image is optional.
+ * Report another person. The reason needs 10 to 200 words. An image is optional.
  * The report goes into the same moderation queue as message reports.
  */
 @Composable
@@ -407,7 +409,8 @@ fun ReportUserDialog(
     var busy by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
     val words = reason.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
-    val enough = words >= MIN_REASON_WORDS
+    val tooLong = words > MAX_REASON_WORDS
+    val enough = words >= MIN_REASON_WORDS && !tooLong
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
     val fill = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f)
 
@@ -460,18 +463,23 @@ fun ReportUserDialog(
             OutlinedTextField(
                 value = reason,
                 onValueChange = {
-                    if (it.length <= 1000) {
+                    if (it.length <= MAX_REASON_CHARS) {
                         reason = it
                     }
                 },
-                placeholder = { Text("What happened? Please write at least 10 words.") },
+                placeholder = { Text("What happened? Write 10 to 200 words.") },
                 minLines = 4,
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(
-                "$words/$MIN_REASON_WORDS words",
+                "$words/$MAX_REASON_WORDS words" +
+                    if (!enough && !tooLong) " (at least $MIN_REASON_WORDS)" else "",
                 fontSize = 12.sp,
-                color = if (enough) Blue else muted,
+                color = when {
+                    tooLong -> RedAction
+                    enough -> Blue
+                    else -> muted
+                },
                 textAlign = TextAlign.End,
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             )

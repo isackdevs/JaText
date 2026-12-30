@@ -120,7 +120,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         me = profile
 
         val rows = Repo.participants()
-        val ids = rows.map { it.conversation_id }.distinct()
+        // Chats I deleted stay out of my list until someone writes to them again.
+        val hiddenForMe = rows.filter { it.user_id == uid && it.hidden_at != null }
+            .map { it.conversation_id }.toSet()
+        val ids = rows.map { it.conversation_id }.distinct().filter { it !in hiddenForMe }
         val loaded = mutableListOf<ConvUi>()
         if (ids.isNotEmpty()) {
             val convRows = Repo.conversations(ids)
