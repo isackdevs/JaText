@@ -11,7 +11,7 @@ import InboxModal from "@/components/InboxModal";
 import ReportsModal from "@/components/ReportsModal";
 import AnnouncementModal from "@/components/AnnouncementModal";
 import BlockedUsersModal from "@/components/BlockedUsersModal";
-import { callNotify, disablePush, enablePush, pushActive, pushSupported, unregisterPush } from "@/components/push";
+import { callNotify, disablePush, enablePush, ensurePush, pushSupported, unregisterPush } from "@/components/push";
 import { applyTheme, readThemePref, THEME_KEY } from "@/utils/theme";
 import { loadStarred } from "@/utils/starred";
 import type { Conversation, ThemePref, UserInfo } from "@/types";
@@ -470,15 +470,30 @@ export default function SettingsModal({
 function PushRow() {
   const supabase = useMemo(() => createClient(), []);
   const [supported, setSupported] = useState(false);
+  const [checking, setChecking] = useState(true);
   const [on, setOn] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [pushError, setPushError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [testMsg, setTestMsg] = useState<string | null>(null);
 
+  // The row shows what is really true in this browser. If permission was granted earlier and the
+  // user has not turned notifications off, the subscription is restored here.
   useEffect(() => {
-    setSupported(pushSupported());
-    void pushActive().then(setOn);
-  }, []);
+    const supportedNow = pushSupported();
+    setSupported(supportedNow);
+    if (!supportedNow) return;
+    let alive = true;
+    void ensurePush(supabase).then((r) => {
+      if (!alive) return;
+      setOn(r.on);
+      setPushError(r.error ?? null);
+      setChecking(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [supabase]);
 
   if (!supported) return null;
 
@@ -511,14 +526,17 @@ function PushRow() {
   };
 
   const toggle = async () => {
-    if (busy) return;
+    if (busy || checking) return;
     setBusy(true);
+    setPushError(null);
     try {
       if (on) {
         await disablePush(supabase);
         setOn(false);
       } else {
-        setOn(await enablePush(supabase));
+        const r = await enablePush(supabase, true);
+        setOn(r.on);
+        setPushError(r.error ?? null);
       }
     } finally {
       setBusy(false);
@@ -529,7 +547,7 @@ function PushRow() {
     <>
       <button
         onClick={toggle}
-        disabled={busy}
+        disabled={busy || checking}
         className="flex h-11 w-full items-center justify-between rounded-full bg-black/5 px-4 text-[14px] font-medium text-[#1D1D1F] transition-all duration-150 hover:scale-[1.01] active:scale-95 disabled:opacity-60 dark:bg-white/10 dark:text-white"
       >
         <span className="flex items-center gap-2">
@@ -537,9 +555,12 @@ function PushRow() {
           Notifications
         </span>
         <span className={`text-[13px] ${on ? "text-[#31D158]" : "text-black/45 dark:text-white/45"}`}>
-          {on ? "On" : "Off"}
+          {checking ? "Checking…" : busy ? "Working…" : on ? "On" : "Off"}
         </span>
       </button>
+      {pushError && (
+        <p className="px-4 text-[12px] text-[#FF3B30]">{pushError}</p>
+      )}
       {on && (
         <button
           onClick={sendTest}
