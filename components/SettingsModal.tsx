@@ -11,7 +11,7 @@ import InboxModal from "@/components/InboxModal";
 import ReportsModal from "@/components/ReportsModal";
 import AnnouncementModal from "@/components/AnnouncementModal";
 import BlockedUsersModal from "@/components/BlockedUsersModal";
-import { disablePush, enablePush, pushActive, pushSupported, unregisterPush } from "@/components/push";
+import { callNotify, disablePush, enablePush, pushActive, pushSupported, unregisterPush } from "@/components/push";
 import { applyTheme, readThemePref, THEME_KEY } from "@/utils/theme";
 import { loadStarred } from "@/utils/starred";
 import type { Conversation, ThemePref, UserInfo } from "@/types";
@@ -486,13 +486,13 @@ function PushRow() {
   const sendTest = async () => {
     setTesting(true);
     setTestMsg(null);
-    const { data, error } = await supabase.functions.invoke("notify", { body: { test: true } });
+    const res = await callNotify(supabase, { test: true });
     setTesting(false);
-    if (error) {
-      setTestMsg(`Failed: ${error.message}`);
+    if (!res.ok) {
+      setTestMsg(`Failed: ${res.error}`);
       return;
     }
-    const r = data as {
+    const r = res.data as {
       sent: number;
       devices: number;
       results: { platform: string; status: number; detail: string }[];

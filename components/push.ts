@@ -1,4 +1,4 @@
-import { createClient } from "@/utils/supabase/client";
+import { createClient, SUPABASE_ANON_KEY, SUPABASE_URL } from "@/utils/supabase/client";
 
 // Public half of the VAPID key pair. The private half lives only in the
 // `notify` edge function's secrets. Changing this key invalidates every
@@ -91,11 +91,37 @@ export async function pushActive(): Promise<boolean> {
   return !!(await reg.pushManager.getSubscription());
 }
 
+/**
+ * Calls the notify function. A plain POST (text/plain, no custom headers) so the browser
+ * sends no CORS preflight. The caller's token travels in the body; the function checks it.
+ */
+export async function callNotify(
+  supabase: Client,
+  body: Record<string, unknown>,
+): Promise<{ ok: true; data: unknown } | { ok: false; error: string }> {
+  const { data: session } = await supabase.auth.getSession();
+  const token = session.session?.access_token;
+  if (!token) return { ok: false, error: "Sign in again" };
+  try {
+    const res = await fetch(
+      `${SUPABASE_URL}/functions/v1/notify?apikey=${encodeURIComponent(SUPABASE_ANON_KEY)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=UTF-8" },
+        body: JSON.stringify({ ...body, access_token: token }),
+      },
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return { ok: false, error: data?.error ?? `HTTP ${res.status}` };
+    return { ok: true, data };
+  } catch (err) {
+    return { ok: false, error: `Could not reach the server: ${String(err)}` };
+  }
+}
+
 /** Asks the server to push the new message to the other participants. Fire and forget. */
 export function notifyMessage(supabase: Client, messageId: string): void {
-  void supabase.functions
-    .invoke("notify", { body: { message_id: messageId } })
-    .then(({ error }) => {
-      if (error) console.error("Notify failed:", error.message);
-    });
+  void callNotify(supabase, { message_id: messageId }).then((r) => {
+    if (!r.ok) console.error("Notify failed:", r.error);
+  });
 }
