@@ -54,6 +54,9 @@ object OnlineState {
 object PresenceControl {
     private val active = MutableStateFlow(true)
 
+    /** True while the app is in the foreground (used to skip tray notifications). */
+    val isForeground: Boolean get() = active.value
+
     fun setActive(on: Boolean) {
         active.value = on
     }

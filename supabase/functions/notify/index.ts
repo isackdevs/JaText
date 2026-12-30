@@ -1,16 +1,17 @@
 // JaText push notifications.
 //
 // Called by the app right after a message is sent: { message_id }.
+// Test mode: { test: true } pushes to the caller's own devices only.
 // The gateway checks the caller's JWT (verify_jwt). This function then:
 //   1. confirms the caller sent that message,
 //   2. skips anyone blocked in either direction,
 //   3. sends a push to each recipient device:
 //        web     -> Web Push (VAPID), empty payload; the service worker shows it
-//        android -> Firebase Cloud Messaging (HTTP v1), using a service account
+//        android -> Firebase Cloud Messaging (HTTP v1), data-only; the app builds the notification
+//   4. returns what each push service answered, so failures are visible to the caller.
 //
-// Secrets (set with `supabase secrets set` or the dashboard):
-//   VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT  (web push)
-//   FCM_SERVICE_ACCOUNT                                  (android; the JSON key file's content)
+// Secrets: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT (web push)
+//          FCM_SERVICE_ACCOUNT (android: the service account JSON)
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
@@ -25,6 +26,8 @@ const admin = createClient(SUPABASE_URL, SERVICE_KEY, {
 });
 
 const enc = new TextEncoder();
+
+type SendResult = { status: number; detail: string };
 
 function b64url(bytes: Uint8Array): string {
   let s = "";
@@ -93,7 +96,7 @@ async function vapidHeader(endpoint: string): Promise<string> {
   return `vapid t=${header}.${payload}.${b64url(sig)}, k=${VAPID_PUBLIC}`;
 }
 
-async function sendWebPush(endpoint: string): Promise<number> {
+async function sendWebPush(endpoint: string): Promise<SendResult> {
   const res = await fetch(endpoint, {
     method: "POST",
     headers: {
@@ -103,7 +106,8 @@ async function sendWebPush(endpoint: string): Promise<number> {
       "Content-Length": "0",
     },
   });
-  return res.status;
+  const detail = res.ok ? "" : (await res.text()).slice(0, 300);
+  return { status: res.status, detail };
 }
 
 // ---- Firebase Cloud Messaging (HTTP v1) -------------------------------------
@@ -154,7 +158,10 @@ async function fcmAccessToken(sa: { client_email: string; private_key: string })
   return body.access_token;
 }
 
-async function sendFcm(token: string, title: string, body: string, conversationId: string): Promise<number> {
+// Data-only message: the app builds the notification itself (sender name, tap to open)
+// and marks the message Delivered as soon as it arrives, even when the app is closed.
+async function sendFcm(token: string, title: string, body: string, conversationId: string): Promise<SendResult> {
+  if (!FCM_SA_JSON) return { status: 0, detail: "FCM_SERVICE_ACCOUNT secret is not set" };
   const sa = JSON.parse(FCM_SA_JSON);
   const access = await fcmAccessToken(sa);
   const res = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
@@ -163,16 +170,13 @@ async function sendFcm(token: string, title: string, body: string, conversationI
     body: JSON.stringify({
       message: {
         token,
-        notification: { title, body },
-        data: { conversation_id: conversationId },
-        android: {
-          priority: "HIGH",
-          notification: { channel_id: "messages", tag: conversationId },
-        },
+        data: { title, body, conversation_id: conversationId },
+        android: { priority: "HIGH" },
       },
     }),
   });
-  return res.status;
+  const detail = res.ok ? "" : (await res.text()).slice(0, 300);
+  return { status: res.status, detail };
 }
 
 // ---- Handler ----------------------------------------------------------------
@@ -183,75 +187,89 @@ Deno.serve(async (req) => {
   const callerId = userIdFromAuth(req.headers.get("Authorization") ?? "");
   if (!callerId) return json({ error: "Not signed in" }, 401);
 
-  const { message_id } = await req.json().catch(() => ({ message_id: null }));
-  if (typeof message_id !== "string" || message_id.length === 0) {
-    return json({ error: "message_id is required" }, 400);
-  }
-
-  const { data: msg } = await admin
-    .from("messages")
-    .select("id, conversation_id, sender_id, unsent_at")
-    .eq("id", message_id)
-    .maybeSingle();
-  if (!msg || msg.sender_id !== callerId) return json({ error: "Not allowed" }, 403);
-  if (msg.unsent_at) return json({ sent: 0 });
-
-  const { data: parts } = await admin
-    .from("conversation_participants")
-    .select("user_id")
-    .eq("conversation_id", msg.conversation_id)
-    .neq("user_id", callerId);
-  let recipients = (parts ?? []).map((p) => p.user_id as string);
-  if (recipients.length === 0) return json({ sent: 0 });
-
-  // Blocks in either direction mean no push.
-  const list = recipients.join(",");
-  const { data: blocks } = await admin
-    .from("user_blocks")
-    .select("blocker_id, blocked_id")
-    .or(
-      `and(blocker_id.eq.${callerId},blocked_id.in.(${list})),and(blocked_id.eq.${callerId},blocker_id.in.(${list}))`,
-    );
-  const blocked = new Set(
-    (blocks ?? []).map((b) => (b.blocker_id === callerId ? b.blocked_id : b.blocker_id)),
-  );
-  recipients = recipients.filter((r) => !blocked.has(r));
-  if (recipients.length === 0) return json({ sent: 0 });
+  const payload = await req.json().catch(() => ({}));
 
   const { data: me } = await admin
     .from("profiles")
     .select("full_name, username")
     .eq("id", callerId)
     .maybeSingle();
-  const title = me?.full_name || (me?.username ? `@${me.username}` : "JaText");
+  const senderName = me?.full_name || (me?.username ? `@${me.username}` : "JaText");
+
+  let recipients: string[] = [];
+  let conversationId = "";
+  let title = senderName;
   const body = "New message";
+
+  if (payload.test === true) {
+    // Test mode: my own devices only, so the user can check delivery.
+    recipients = [callerId];
+    title = "JaText";
+  } else {
+    const messageId = payload.message_id;
+    if (typeof messageId !== "string" || messageId.length === 0) {
+      return json({ error: "message_id is required" }, 400);
+    }
+    const { data: msg } = await admin
+      .from("messages")
+      .select("id, conversation_id, sender_id, unsent_at")
+      .eq("id", messageId)
+      .maybeSingle();
+    if (!msg || msg.sender_id !== callerId) return json({ error: "Not allowed" }, 403);
+    if (msg.unsent_at) return json({ sent: 0, devices: 0, results: [] });
+    conversationId = msg.conversation_id;
+
+    const { data: parts } = await admin
+      .from("conversation_participants")
+      .select("user_id")
+      .eq("conversation_id", msg.conversation_id)
+      .neq("user_id", callerId);
+    recipients = (parts ?? []).map((p) => p.user_id as string);
+
+    // Blocks in either direction mean no push.
+    if (recipients.length > 0) {
+      const list = recipients.join(",");
+      const { data: blocks } = await admin
+        .from("user_blocks")
+        .select("blocker_id, blocked_id")
+        .or(
+          `and(blocker_id.eq.${callerId},blocked_id.in.(${list})),and(blocked_id.eq.${callerId},blocker_id.in.(${list}))`,
+        );
+      const blocked = new Set(
+        (blocks ?? []).map((b) => (b.blocker_id === callerId ? b.blocked_id : b.blocker_id)),
+      );
+      recipients = recipients.filter((r) => !blocked.has(r));
+    }
+  }
+  if (recipients.length === 0) return json({ sent: 0, devices: 0, results: [] });
 
   const { data: subs } = await admin
     .from("push_subscriptions")
     .select("id, platform, endpoint")
     .in("user_id", recipients);
 
-  let sent = 0;
+  const results: { platform: string; status: number; detail: string }[] = [];
   await Promise.all(
     (subs ?? []).map(async (s) => {
       try {
-        const status =
+        const r =
           s.platform === "android"
-            ? await sendFcm(s.endpoint, title, body, msg.conversation_id)
+            ? await sendFcm(s.endpoint, title, body, conversationId)
             : await sendWebPush(s.endpoint);
-        if (status === 404 || status === 410) {
-          // The device unsubscribed or uninstalled the app: forget it.
+        results.push({ platform: s.platform, status: r.status, detail: r.detail });
+        if (r.status === 404 || r.status === 410) {
+          // The device unsubscribed or the app was uninstalled: forget it.
           await admin.from("push_subscriptions").delete().eq("id", s.id);
-        } else if (status >= 200 && status < 300) {
-          sent++;
-        } else {
-          console.error(`push ${s.platform} failed with ${status}`);
+        } else if (r.status < 200 || r.status >= 300) {
+          console.error(`push ${s.platform} failed ${r.status}: ${r.detail}`);
         }
       } catch (err) {
+        results.push({ platform: s.platform, status: 0, detail: String(err).slice(0, 300) });
         console.error("push error", String(err));
       }
     }),
   );
 
-  return json({ sent });
+  const sent = results.filter((r) => r.status >= 200 && r.status < 300).length;
+  return json({ sent, devices: (subs ?? []).length, results });
 });

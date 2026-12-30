@@ -472,6 +472,8 @@ function PushRow() {
   const [supported, setSupported] = useState(false);
   const [on, setOn] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testMsg, setTestMsg] = useState<string | null>(null);
 
   useEffect(() => {
     setSupported(pushSupported());
@@ -479,6 +481,34 @@ function PushRow() {
   }, []);
 
   if (!supported) return null;
+
+  // Pushes to my own devices and reports what each push service answered.
+  const sendTest = async () => {
+    setTesting(true);
+    setTestMsg(null);
+    const { data, error } = await supabase.functions.invoke("notify", { body: { test: true } });
+    setTesting(false);
+    if (error) {
+      setTestMsg(`Failed: ${error.message}`);
+      return;
+    }
+    const r = data as {
+      sent: number;
+      devices: number;
+      results: { platform: string; status: number; detail: string }[];
+    };
+    if (r.devices === 0) {
+      setTestMsg("No devices registered. Switch Notifications off and on.");
+    } else if (r.sent === r.devices) {
+      setTestMsg(`Sent to ${r.sent} device${r.sent === 1 ? "" : "s"}. Check your notifications.`);
+    } else {
+      const reasons = r.results
+        .filter((x) => x.status < 200 || x.status >= 300)
+        .map((x) => `${x.platform} ${x.status} ${x.detail}`)
+        .join(" | ");
+      setTestMsg(`Failed: ${reasons}`.slice(0, 220));
+    }
+  };
 
   const toggle = async () => {
     if (busy) return;
@@ -496,19 +526,31 @@ function PushRow() {
   };
 
   return (
-    <button
-      onClick={toggle}
-      disabled={busy}
-      className="flex h-11 w-full items-center justify-between rounded-full bg-black/5 px-4 text-[14px] font-medium text-[#1D1D1F] transition-all duration-150 hover:scale-[1.01] active:scale-95 disabled:opacity-60 dark:bg-white/10 dark:text-white"
-    >
-      <span className="flex items-center gap-2">
-        <Bell size={15} className="text-[#007AFF]" />
-        Notifications
-      </span>
-      <span className={`text-[13px] ${on ? "text-[#31D158]" : "text-black/45 dark:text-white/45"}`}>
-        {on ? "On" : "Off"}
-      </span>
-    </button>
+    <>
+      <button
+        onClick={toggle}
+        disabled={busy}
+        className="flex h-11 w-full items-center justify-between rounded-full bg-black/5 px-4 text-[14px] font-medium text-[#1D1D1F] transition-all duration-150 hover:scale-[1.01] active:scale-95 disabled:opacity-60 dark:bg-white/10 dark:text-white"
+      >
+        <span className="flex items-center gap-2">
+          <Bell size={15} className="text-[#007AFF]" />
+          Notifications
+        </span>
+        <span className={`text-[13px] ${on ? "text-[#31D158]" : "text-black/45 dark:text-white/45"}`}>
+          {on ? "On" : "Off"}
+        </span>
+      </button>
+      {on && (
+        <button
+          onClick={sendTest}
+          disabled={testing}
+          className="flex min-h-11 w-full items-center justify-between rounded-full bg-black/5 px-4 py-2 text-left text-[13px] font-medium text-[#1D1D1F] transition-all duration-150 hover:scale-[1.01] active:scale-95 disabled:opacity-60 dark:bg-white/10 dark:text-white"
+        >
+          <span>{testing ? "Sending test…" : "Send test notification"}</span>
+          {testMsg && <span className="ml-3 max-w-[60%] text-right text-[12px] text-black/55 dark:text-white/60">{testMsg}</span>}
+        </button>
+      )}
+    </>
   );
 }
 
