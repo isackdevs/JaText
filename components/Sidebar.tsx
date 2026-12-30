@@ -90,7 +90,7 @@ export default function Sidebar({
     <aside
       className={`${mobileVisible ? "flex" : "hidden md:flex"} w-full shrink-0 flex-col border-r border-white/70 bg-white/65 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#101216]/75 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_8px_32px_rgba(0,0,0,0.45)] md:w-[360px]`}
     >
-      <h2 className="hidden px-5 pb-3 pt-5 text-[30px] font-bold leading-9 tracking-tight text-[#1D1D1F] md:block dark:text-white">
+      <h2 className="hidden px-5 pb-3 pt-5 text-[30px] font-semibold leading-9 tracking-tight text-[#1D1D1F] md:block dark:text-white">
         Chats
       </h2>
 
