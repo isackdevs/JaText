@@ -99,14 +99,14 @@ export default function ChatApp() {
       const loaded: Conversation[] = [];
 
       if (convIds.length > 0) {
-        const [convRes, msgRes, profRes] = await Promise.all([
+        const [convRes, msgRes, profRes, hideRes] = await Promise.all([
           supabase
             .from("conversations")
             .select("id, last_message_at")
             .in("id", convIds),
           supabase
             .from("messages")
-            .select("conversation_id, sender_id, content, created_at, unsent_at")
+            .select("id, conversation_id, sender_id, content, created_at, unsent_at")
             .in("conversation_id", convIds)
             .order("created_at", { ascending: false })
             .limit(500),
@@ -123,17 +123,24 @@ export default function ChatApp() {
                 )
               )
             ),
+          // My own hides only (RLS): what I cleared or unsent for me.
+          supabase.from("message_hides").select("message_id"),
         ]);
 
         const profMap = new Map(
           (profRes.data ?? []).map((p) => [p.id, p])
         );
 
+        // Messages I cleared (or unsent for me) must not show as the preview.
+        const hiddenByMe = new Set(
+          (hideRes.data ?? []).map((h) => h.message_id as string)
+        );
         const lastMap = new Map<
           string,
           { sender_id: string; content: string; created_at: string }
         >();
         for (const m of msgRes.data ?? []) {
+          if (hiddenByMe.has(m.id)) continue;
           if (!lastMap.has(m.conversation_id)) {
             lastMap.set(m.conversation_id, {
               sender_id: m.sender_id,
@@ -370,29 +377,12 @@ export default function ChatApp() {
     [router]
   );
 
-  // A chat deleted by either side leaves both lists. Clears and blocks re-read the list.
+  // Clear, delete (leave), and block changes re-read the list.
   useEffect(() => {
-    const channel = supabase
-      .channel("sidebar-deletes")
-      .on(
-        "postgres_changes",
-        { event: "DELETE", schema: "public", table: "conversations" },
-        (payload) => {
-          const old = payload.old as { id?: string };
-          if (!old?.id) return;
-          setConversations((prev) => prev.filter((c) => c.id !== old.id));
-          // If that chat is open here, leave it.
-          if (new URLSearchParams(window.location.search).get("c") === old.id) select(null);
-        }
-      )
-      .subscribe();
     const onChanged = () => void loadAll();
     window.addEventListener(CONVERSATIONS_CHANGED, onChanged);
-    return () => {
-      window.removeEventListener(CONVERSATIONS_CHANGED, onChanged);
-      supabase.removeChannel(channel);
-    };
-  }, [supabase, loadAll, select]);
+    return () => window.removeEventListener(CONVERSATIONS_CHANGED, onChanged);
+  }, [loadAll]);
 
   const onCreate = useCallback(
     (id: string, profile: Profile) => {

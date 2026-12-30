@@ -1037,6 +1037,7 @@ $$;
 
 -- Clear chat: every message in the chat is removed; the chat itself stays.
 -- Delete chat: the chat and all its messages are removed.
+-- Clear chat (for me only): hide every message in the chat for my side. The other person keeps theirs.
 create or replace function public.clear_conversation(p_conv uuid)
 returns void
 language plpgsql
@@ -1045,10 +1046,15 @@ set search_path = public
 as $$
 begin
   if not public.is_participant(p_conv) then raise exception 'Not allowed'; end if;
-  delete from public.messages where conversation_id = p_conv;
+  insert into public.message_hides (user_id, message_id)
+  select auth.uid(), m.id
+  from public.messages m
+  where m.conversation_id = p_conv
+  on conflict (user_id, message_id) do nothing;
 end;
 $$;
 
+-- Delete chat (for me only): I leave the chat. The other person keeps it. If nobody is left, the chat goes.
 create or replace function public.delete_conversation(p_conv uuid)
 returns void
 language plpgsql
@@ -1057,7 +1063,13 @@ set search_path = public
 as $$
 begin
   if not public.is_participant(p_conv) then raise exception 'Not allowed'; end if;
-  delete from public.conversations where id = p_conv;
+  delete from public.conversation_participants
+  where conversation_id = p_conv and user_id = auth.uid();
+  if not exists (
+    select 1 from public.conversation_participants where conversation_id = p_conv
+  ) then
+    delete from public.conversations where id = p_conv;
+  end if;
 end;
 $$;
 
@@ -1090,7 +1102,7 @@ create policy "report_attachments_write" on storage.objects
     and (storage.foldername(name))[1] = auth.uid()::text
   );
 
--- Live: deleting a chat removes it from the other person's list too.
+-- Live: chat list changes (a chat's row) are published for the sidebar.
 do $$
 begin
   if not exists (

@@ -403,12 +403,12 @@ object Repo {
         return supabase.storage.from("report-attachments").publicUrl(path)
     }
 
-    /** Clear chat: every message in the conversation goes for both sides. The chat stays. */
+    /** Clear chat, for me only: hides every message in the conversation from my side. The chat stays. */
     suspend fun clearConversation(id: String) {
         supabase.postgrest.rpc("clear_conversation", buildJsonObject { put("p_conv", id) })
     }
 
-    /** Delete chat: the conversation and its messages go for both sides. */
+    /** Delete chat, for me only: I leave the conversation. The other person keeps it. */
     suspend fun deleteConversation(id: String) {
         supabase.postgrest.rpc("delete_conversation", buildJsonObject { put("p_conv", id) })
     }

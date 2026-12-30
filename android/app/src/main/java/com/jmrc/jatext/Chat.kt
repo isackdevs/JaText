@@ -591,11 +591,16 @@ fun ChatScreen(
         }
     }
 
-    // Clear chat: every message goes for both sides. The chat stays.
+    // Clear chat: hides every message for me only. The other person keeps theirs. The chat stays.
     fun clearChat() {
         vm.viewModelScope.launch {
             val ok = runCatching { Repo.clearConversation(conv.id) }.isSuccess
             if (ok) {
+                // Re-read my hides so the poll and realtime never bring cleared messages back.
+                runCatching { Repo.hiddenIds() }.onSuccess {
+                    hiddenIds.clear()
+                    hiddenIds.addAll(it)
+                }
                 bubbles.clear()
                 pinIds.clear()
                 pinCursor = 0
@@ -610,7 +615,7 @@ fun ChatScreen(
         }
     }
 
-    // Delete chat: the conversation and its messages go for both sides.
+    // Delete chat: I leave the chat. Its messages stay for the other person.
     fun deleteChat() {
         vm.viewModelScope.launch {
             val ok = runCatching { Repo.deleteConversation(conv.id) }.isSuccess

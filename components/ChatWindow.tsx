@@ -910,7 +910,7 @@ export default function ChatWindow({
     notifyBlocksChanged();
   };
 
-  // Clear: every message goes for both sides. The chat stays.
+  // Clear: hides every message for me only. The other person keeps theirs. The chat stays.
   const runClear = async () => {
     const { error } = await supabase.rpc("clear_conversation", { p_conv: conversation.id });
     if (error) {
@@ -925,7 +925,7 @@ export default function ChatWindow({
     notifyConversationsChanged();
   };
 
-  // Delete: the chat and its messages go for both sides.
+  // Delete: I leave the chat, and its messages are hidden for me. The other person keeps theirs.
   const runDelete = async () => {
     const { error } = await supabase.rpc("delete_conversation", { p_conv: conversation.id });
     if (error) {
@@ -1639,8 +1639,8 @@ export default function ChatWindow({
             {confirmAct.stage === 2
               ? "This cannot be undone."
               : confirmAct.kind === "clear"
-                ? "This removes every message in this chat for both of you. The chat itself stays."
-                : "This deletes the chat and all of its messages for both of you."}
+                ? "This removes every message in this chat from your side only. The other person keeps theirs."
+                : "This removes the chat from your list and hides its messages for you only. The other person keeps theirs."}
           </p>
           <button type="button" className={btnDanger} onClick={() => void confirmNext()}>
             {confirmAct.stage === 2

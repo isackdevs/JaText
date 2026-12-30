@@ -259,8 +259,8 @@ internal fun WipeConfirmDialog(
     }
     val body = when {
         stage == 2 -> "This cannot be undone."
-        kind == Wipe.Clear -> "This removes every message in this chat for both of you. The chat itself stays."
-        else -> "This deletes the chat and all of its messages for both of you."
+        kind == Wipe.Clear -> "This removes every message in this chat from your side only. The other person keeps theirs."
+        else -> "This removes the chat from your list and hides its messages for you only. The other person keeps theirs."
     }
     val action = when {
         stage == 1 -> "Continue"

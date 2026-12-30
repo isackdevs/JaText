@@ -128,8 +128,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val others = rows.filter { it.user_id != uid }.map { it.user_id }.distinct()
             val profMap = Repo.profilesIn(others).associateBy { it.id }
 
+            // Messages I cleared or unsent for me must not show as the preview.
+            val hiddenByMe = runCatching { Repo.hiddenIds() }.getOrDefault(emptyList()).toSet()
             val lastMap = HashMap<String, MessageRow>()
             for (m in msgs) {
+                if (m.id in hiddenByMe) continue
                 val cid = m.conversation_id ?: continue
                 if (!lastMap.containsKey(cid)) lastMap[cid] = m
             }
@@ -187,10 +190,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val announcements = ch.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
                 table = "announcements"
             }
-            // A chat deleted by either side leaves the sidebar; a clear re-sorts it.
-            val convDeletes = ch.postgresChangeFlow<PostgresAction.Delete>(schema = "public") {
-                table = "conversations"
-            }
             launch {
                 inserts.collect { action ->
                     val m = action.decodeRecord<MessageRow>()
@@ -210,9 +209,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             launch {
                 announcements.collect { InboxState.refresh() }
-            }
-            launch {
-                convDeletes.collect { reload() }
             }
             ch.subscribe()
         }
