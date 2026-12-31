@@ -43,6 +43,9 @@ jobs:
             printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
           fi
 
+      - name: Bundle offline speech model
+        run: node scripts/fetch-moonshine.mjs --android
+
       - name: Build release APK
         working-directory: android
         env:

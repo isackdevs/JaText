@@ -13,3 +13,4 @@ dist
 public/models/
 public/ort/
 .tmp-moonshine/
+android/app/src/main/assets/moonshine/
