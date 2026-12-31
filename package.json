@@ -5,13 +5,16 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "prebuild": "node scripts/fetch-moonshine.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.5.2",
     "@supabase/supabase-js": "^2.47.10",
+    "llama-tokenizer-js": "1.2.2",
     "lucide-react": "^0.469.0",
     "next": "14.2.35",
+    "onnxruntime-web": "1.22.0",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },
