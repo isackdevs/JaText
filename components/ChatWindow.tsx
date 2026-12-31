@@ -1858,7 +1858,7 @@ function SearchPanel({
     : [];
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-end justify-center bg-transparent px-3 pb-3 pt-16 md:items-center ${
+      className={`fixed inset-0 z-50 flex items-end justify-center bg-black/25 px-3 pb-3 pt-16 md:items-center ${
         leaving ? "animate-[jatext-fade-out_0.16s_ease-in_forwards]" : "animate-[jatext-fade-in_0.15s_ease-out]"
       }`}
       onClick={leave}
@@ -1940,7 +1940,7 @@ function Sheet({
   };
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-transparent px-4 ${
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-black/25 px-4 ${
         leaving
           ? "animate-[jatext-fade-out_0.16s_ease-in_forwards]"
           : "animate-[jatext-fade-in_0.15s_ease-out]"
