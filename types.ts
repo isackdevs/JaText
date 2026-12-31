@@ -55,6 +55,8 @@ export interface ChatMessage {
   is_forwarded?: boolean;
   /** Pictures, files and voice notes sent with the message. */
   attachments?: Attachment[] | null;
+  /** Poll question and options; votes are in poll_votes. */
+  poll?: { question: string; options: string[] } | null;
   pending?: boolean;
   failed?: boolean;
 }

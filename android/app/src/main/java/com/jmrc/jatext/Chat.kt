@@ -95,6 +95,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -180,6 +181,8 @@ data class Bubble(
     val forwarded: Boolean = false,
     /** Pictures, files and voice notes on this message. */
     val attachments: List<AttachmentRow> = emptyList(),
+    /** Poll question and options. */
+    val poll: PollData? = null,
 )
 
 private fun bubbleOf(m: MessageRow): Bubble {
@@ -194,6 +197,7 @@ private fun bubbleOf(m: MessageRow): Bubble {
         unsent = gone,
         forwarded = m.is_forwarded,
         attachments = m.attachments ?: emptyList(),
+        poll = m.poll,
     )
 }
 
@@ -276,6 +280,9 @@ fun ChatScreen(
     // + popup above the input bar, and the Schedule messages popup.
     var plusOpen by remember(conv.id) { mutableStateOf(false) }
     var scheduleOpen by remember(conv.id) { mutableStateOf(false) }
+    var pollOpen by remember(conv.id) { mutableStateOf(false) }
+    // Votes for the polls in this chat, by message id. Loaded, then kept live over realtime.
+    val pollVotes = remember(conv.id) { mutableStateMapOf<String, List<PollVoteRow>>() }
     var scheduleRefresh by remember(conv.id) { mutableIntStateOf(0) }
     // Files picked for the next message, and the voice-note recorder.
     var picked by remember(conv.id) { mutableStateOf<List<PickedFile>>(emptyList()) }
@@ -466,6 +473,9 @@ fun ChatScreen(
         val deletes = ch.postgresChangeFlow<PostgresAction.Delete>(schema = "public") {
             table = "messages"
         }
+        val pollIns = ch.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
+            table = "poll_votes"
+        }
         val typing = ch.broadcastFlow<JsonObject>(event = "typing")
         val marks = ch.postgresChangeFlow<PostgresAction.Update>(schema = "public") {
             table = "conversation_participants"
@@ -492,6 +502,14 @@ fun ChatScreen(
                         attachments = m.attachments ?: bubbles[i].attachments,
                     )
                 }
+            }
+        }
+        launch {
+            pollIns.collect { action ->
+                val v = action.decodeRecord<PollVoteRow>()
+                // Only polls already on screen; a new poll loads its votes with the key above.
+                val cur = pollVotes[v.message_id] ?: return@collect
+                if (cur.none { it.user_id == v.user_id }) pollVotes[v.message_id] = cur + v
             }
         }
         launch {
@@ -658,6 +676,32 @@ fun ChatScreen(
                 Outgoing("audio", "voice-note.m4a", "audio/mp4", f.length(), Uri.fromFile(f).toString(), duration) { f.readBytes() },
             ),
         )
+    }
+
+    // Load votes for the polls in this chat whenever the set of polls changes.
+    val pollKey = bubbles
+        .filter { it.poll != null && !it.unsent && it.serverId != null }
+        .joinToString(",") { it.serverId!! }
+    LaunchedEffect(pollKey) {
+        if (pollKey.isEmpty()) return@LaunchedEffect
+        val ids = pollKey.split(",")
+        val rows = runCatching { Repo.pollVotes(ids) }.getOrNull() ?: return@LaunchedEffect
+        for (id in ids) pollVotes[id] = rows.filter { it.message_id == id }
+    }
+
+    fun castPollVote(messageId: String, option: Int) {
+        val before = pollVotes[messageId].orEmpty()
+        // Show the vote straight away; put it back if the database refuses.
+        pollVotes[messageId] = before.filter { it.user_id != me.id } +
+            PollVoteRow(messageId, me.id, option)
+        scope.launch {
+            try {
+                Repo.votePoll(messageId, option)
+            } catch (e: Exception) {
+                pollVotes[messageId] = before
+                Toast.makeText(context, "Could not vote. Try again.", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -1036,10 +1080,22 @@ fun ChatScreen(
                                                 Text("Forwarded", fontSize = 11.sp, fontStyle = FontStyle.Italic, color = meta)
                                             }
                                         }
+                                        if (!b.unsent && b.poll != null) {
+                                            val pid = idOf(b)
+                                            PollBlock(
+                                                messageId = pid,
+                                                poll = b.poll!!,
+                                                votes = pollVotes[pid].orEmpty(),
+                                                meId = me.id,
+                                                mine = mine,
+                                                onVote = { id, option -> castPollVote(id, option) },
+                                            )
+                                            Spacer(Modifier.height(6.dp))
+                                        }
                                         // Text, then a footer with the star and time at the bottom right.
                                         Row(verticalAlignment = Alignment.Bottom) {
                                             Text(
-                                                if (b.unsent) UNSENT_TEXT else b.content,
+                                                if (b.unsent) UNSENT_TEXT else if (b.poll != null) "" else b.content,
                                                 fontSize = 15.sp,
                                                 fontStyle = if (b.unsent) FontStyle.Italic else FontStyle.Normal,
                                                 color = when {
@@ -1552,7 +1608,7 @@ fun ChatScreen(
                 when (choice) {
                     PlusChoice.Schedule -> scheduleOpen = true
                     PlusChoice.Attachments -> attachPicker.launch("*/*")
-                    PlusChoice.Poll -> Toast.makeText(context, "Polls are coming soon.", Toast.LENGTH_SHORT).show()
+                    PlusChoice.Poll -> pollOpen = true
                 }
             },
         )
@@ -1566,6 +1622,15 @@ fun ChatScreen(
                     scheduleRefresh++
                     Toast.makeText(context, "Message scheduled.", Toast.LENGTH_SHORT).show()
                 },
+            )
+        }
+
+        if (pollOpen) {
+            PollDialog(
+                conversationId = conv.id,
+                dark = dark,
+                onClose = { pollOpen = false },
+                onSent = { Toast.makeText(context, "Poll sent.", Toast.LENGTH_SHORT).show() },
             )
         }
 
