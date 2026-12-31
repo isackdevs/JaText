@@ -11,7 +11,6 @@ import {
 import {
   ArrowLeft,
   ArrowUp,
-  AudioLines,
   Check,
   ChevronRight,
   CircleAlert,
@@ -29,8 +28,18 @@ import {
   Search,
   Ban,
   Eraser,
+  FileText,
+  Mic,
 } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
+import {
+  checkLimits,
+  formatBytes,
+  formatDuration,
+  kindOf,
+  uploadAttachment,
+  type Attachment,
+} from "@/components/attachments";
 import ChatThemeModal from "@/components/ChatThemeModal";
 import { isChatThemeKey, themeBackground, useIsWide, type ChatThemeKey, type ThemePick } from "@/utils/chatThemes";
 import Avatar from "@/components/Avatar";
@@ -53,13 +62,30 @@ const TYPING_VISIBLE_MS = 2600;
 const UNDO_MS = 5000;
 const LONG_PRESS_MS = 450;
 const MENU_OUT_MS = 160;
-const MSG_COLS = "id, sender_id, content, created_at, reply_to, unsent_at, is_forwarded";
+const MSG_COLS = "id, sender_id, content, created_at, reply_to, unsent_at, is_forwarded, attachments";
 const UNSENT_TEXT = "This message was unsended.";
 
 /** Database id of a message (optimistic copies keep the real id in real_id). */
 const dbId = (m: ChatMessage) => m.real_id ?? m.id;
 // Timestamp in ms; 0 when missing. Used for delivered and read comparisons.
 const ms = (iso: string | null | undefined) => (iso ? new Date(iso).getTime() : 0);
+
+/** A file picked for the next message, shown in the tray above the composer. */
+type PickedFile = {
+  id: string;
+  file: File;
+  kind: Attachment["kind"];
+  preview: string | null;
+};
+
+/** One file going into a message. */
+type OutgoingPart = {
+  file: Blob;
+  name: string;
+  kind: Attachment["kind"];
+  duration?: number;
+  preview: string | null;
+};
 
 type Pending = {
   ids: string[];
@@ -126,6 +152,14 @@ export default function ChatWindow({
   const [otherTyping, setOtherTyping] = useState(false);
   const [showSchedule, setShowSchedule] = useState(false);
   const [scheduleRefresh, setScheduleRefresh] = useState(0);
+  const [picked, setPicked] = useState<PickedFile[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [rec, setRec] = useState<{ startedAt: number } | null>(null);
+  const [, setRecTick] = useState(0);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const recChunksRef = useRef<Blob[]>([]);
+  const recCancelRef = useRef(false);
+  const recStartRef = useRef(0);
   const [showProfile, setShowProfile] = useState(false);
   const [closing, setClosing] = useState(false);
 
@@ -646,6 +680,172 @@ export default function ChatWindow({
     };
   }, [commitHide]);
 
+  // Redraw the recording timer while a voice note is being recorded.
+  useEffect(() => {
+    if (!rec) return;
+    const t = window.setInterval(() => setRecTick((n) => n + 1), 250);
+    return () => window.clearInterval(t);
+  }, [rec]);
+
+  const addPicked = (files: File[]) => {
+    if (files.length === 0) return;
+    const next: PickedFile[] = files.map((file) => {
+      const kind = kindOf(file);
+      return {
+        id: crypto.randomUUID(),
+        file,
+        kind,
+        preview: kind === "image" ? URL.createObjectURL(file) : null,
+      };
+    });
+    const all = [...picked, ...next];
+    const err = checkLimits(all.map((p) => ({ kind: p.kind, size: p.file.size })));
+    if (err) {
+      next.forEach((p) => p.preview && URL.revokeObjectURL(p.preview));
+      setNotice(err);
+      return;
+    }
+    setPicked(all);
+  };
+
+  const removePicked = (id: string) => {
+    setPicked((list) => {
+      const gone = list.find((p) => p.id === id);
+      if (gone?.preview) URL.revokeObjectURL(gone.preview);
+      return list.filter((p) => p.id !== id);
+    });
+  };
+
+  /** Posts one message holding the text and the given files. Shows at once, then confirms. */
+  const postMessage = async (caption: string, parts: OutgoingPart[]) => {
+    const parent = replyTo ? dbId(replyTo) : null;
+    const tempId = crypto.randomUUID();
+    const temp: ChatMessage = {
+      id: tempId,
+      sender_id: user.id,
+      content: caption,
+      created_at: new Date().toISOString(),
+      reply_to: parent,
+      pending: true,
+      attachments: parts.map((p) => ({
+        kind: p.kind,
+        url: p.preview ?? "",
+        name: p.name,
+        mime: p.file.type || "application/octet-stream",
+        size: p.file.size,
+        duration: p.duration,
+      })),
+    };
+    setMessages((prev) => [...prev, temp]);
+    try {
+      const uploaded: Attachment[] = [];
+      for (const part of parts) {
+        uploaded.push(await uploadAttachment(supabase, user.id, part.file, part.name, part.kind, part.duration));
+      }
+      const { data, error } = await supabase
+        .from("messages")
+        .insert({
+          conversation_id: conversation.id,
+          sender_id: user.id,
+          content: caption,
+          reply_to: parent,
+          attachments: uploaded,
+        })
+        .select(MSG_COLS)
+        .single();
+      if (error) throw error;
+      const row = data as ChatMessage;
+      notifyMessage(supabase, row.id);
+      setMessages((prev) => {
+        const echoLanded = prev.some((x) => x.id === row.id || x.real_id === row.id);
+        if (echoLanded) return prev.filter((x) => x.id !== tempId);
+        return prev.map((x) =>
+          x.id === tempId
+            ? {
+                ...x,
+                real_id: row.id,
+                created_at: row.created_at,
+                pending: false,
+                attachments: row.attachments ?? uploaded,
+              }
+            : x
+        );
+      });
+    } catch (err) {
+      console.error("Send failed:", err);
+      setMessages((prev) =>
+        prev.map((m) => (m.id === tempId ? { ...m, pending: false, failed: true } : m))
+      );
+    }
+  };
+
+  /** Sends the tray: the typed text plus every picked file, as one message. */
+  const sendPicked = async () => {
+    if (picked.length === 0) return;
+    const caption = text.trim();
+    const batch = picked;
+    setPicked([]);
+    setText("");
+    setReplyTo(null);
+    if (taRef.current) taRef.current.style.height = "auto";
+    await postMessage(
+      caption,
+      batch.map((p) => ({ file: p.file, name: p.file.name, kind: p.kind, preview: p.preview }))
+    );
+    batch.forEach((p) => p.preview && URL.revokeObjectURL(p.preview));
+  };
+
+  const stopRecording = (cancel: boolean) => {
+    recCancelRef.current = cancel;
+    const r = recorderRef.current;
+    if (r && r.state !== "inactive") r.stop();
+  };
+
+  const startRecording = async () => {
+    if (rec) return;
+    if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+      setNotice("Voice notes are not supported in this browser.");
+      return;
+    }
+    let stream: MediaStream;
+    try {
+      // The browser asks for microphone permission here.
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      setNotice("Allow microphone access to record a voice note.");
+      return;
+    }
+    const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+      ? "audio/webm;codecs=opus"
+      : MediaRecorder.isTypeSupported("audio/mp4")
+        ? "audio/mp4"
+        : "";
+    const recorder = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    recChunksRef.current = [];
+    recCancelRef.current = false;
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) recChunksRef.current.push(e.data);
+    };
+    recorder.onstop = () => {
+      stream.getTracks().forEach((t) => t.stop());
+      const type = recorder.mimeType || mime || "audio/webm";
+      const blob = new Blob(recChunksRef.current, { type });
+      const duration = (Date.now() - recStartRef.current) / 1000;
+      setRec(null);
+      if (!recCancelRef.current && blob.size > 0) {
+        const ext = type.includes("mp4") ? "m4a" : "webm";
+        const preview = URL.createObjectURL(blob);
+        void postMessage("", [{ file: blob, name: `voice-note.${ext}`, kind: "audio", duration, preview }]).finally(
+          () => URL.revokeObjectURL(preview)
+        );
+      }
+    };
+    recorderRef.current = recorder;
+    recStartRef.current = Date.now();
+    recorder.start();
+    setRec({ startedAt: recStartRef.current });
+  };
+
   const send = useCallback(
     async (contentOverride?: string, replyOverride?: string | null) => {
       const content = (contentOverride ?? text).trim();
@@ -748,7 +948,8 @@ export default function ChatWindow({
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      void send();
+      if (picked.length > 0) void sendPicked();
+      else void send();
     }
   };
 
@@ -1342,6 +1543,9 @@ export default function ChatWindow({
                         Forwarded
                       </div>
                     )}
+                    {!m.unsent_at && m.attachments && m.attachments.length > 0 && (
+                      <AttachmentList items={m.attachments} mine={mine} />
+                    )}
                     {m.unsent_at ? (
                       <span className="italic opacity-70">{UNSENT_TEXT}</span>
                     ) : (
@@ -1474,10 +1678,49 @@ export default function ChatWindow({
           ref={setComposerEl}
           onSubmit={(e) => {
             e.preventDefault();
-            void send();
+            if (picked.length > 0) void sendPicked();
+            else void send();
           }}
           className="absolute inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex flex-col items-center gap-2 px-3"
         >
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              addPicked(Array.from(e.target.files ?? []));
+              e.target.value = "";
+            }}
+          />
+          {picked.length > 0 && (
+            <div className="flex w-full max-w-xl animate-[jatext-pop-in_0.18s_ease-out] flex-wrap gap-2 rounded-2xl border border-white/60 bg-white/85 p-2 shadow-[0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1a1d22]/90">
+              {picked.map((p) => (
+                <div key={p.id} className="flex items-center gap-2 rounded-xl bg-black/5 p-1 pr-1.5 text-[12px] dark:bg-white/10">
+                  {p.preview ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={p.preview} alt="" className="h-12 w-12 rounded-lg object-cover" />
+                  ) : (
+                    <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-black/5 dark:bg-white/10">
+                      <FileText size={18} />
+                    </span>
+                  )}
+                  <div className="max-w-[140px]">
+                    <div className="truncate font-medium text-[#1D1D1F] dark:text-white">{p.file.name}</div>
+                    <div className="text-black/50 dark:text-white/50">{formatBytes(p.file.size)}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removePicked(p.id)}
+                    title="Remove"
+                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-black/10 text-black/60 dark:bg-white/15 dark:text-white/70"
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
           <ScheduledList conversationId={conversation.id} meId={user.id} refreshKey={scheduleRefresh} />
           {(sanctionActive || notice) && (
             <div className="flex w-full max-w-xl animate-[jatext-pop-in_0.18s_ease-out] items-center justify-center rounded-2xl border border-white/60 bg-white/85 px-4 py-2 text-center text-[13px] text-[#1D1D1F] shadow-[0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1a1d22]/90 dark:text-white">
@@ -1511,9 +1754,20 @@ export default function ChatWindow({
             <PlusMenu
               onPick={(choice: PlusChoice) => {
                 if (choice === "schedule") setShowSchedule(true);
-                else setNotice(choice === "poll" ? "Polls are coming soon." : "Attachments are coming soon.");
+                else if (choice === "attachments") fileInputRef.current?.click();
+                else setNotice("Polls are coming soon.");
               }}
             />
+            {rec && (
+              <div className="flex min-h-9 flex-1 items-center gap-2 px-2">
+                <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-[#FF3B30]" />
+                <span className="text-[15px] tabular-nums text-[#1D1D1F] dark:text-white">
+                  {formatDuration((Date.now() - rec.startedAt) / 1000)}
+                </span>
+                <span className="truncate text-[13px] text-black/50 dark:text-white/50">Recording…</span>
+              </div>
+            )}
+            {!rec && (
             <textarea
               ref={taRef}
               rows={1}
@@ -1524,7 +1778,27 @@ export default function ChatWindow({
               placeholder={sanctionActive ? "Messaging paused" : "Message"}
               className="max-h-40 flex-1 resize-none bg-transparent px-1 py-1.5 text-[16px] text-[#1D1D1F] outline-none placeholder:text-black/30 dark:text-white dark:placeholder:text-white/30"
             />
-            {text.trim().length > 0 ? (
+            )}
+            {rec ? (
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => stopRecording(true)}
+                  title="Cancel voice note"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-black/5 text-black/55 transition-transform duration-150 active:scale-90 dark:bg-white/10 dark:text-white/60"
+                >
+                  <X size={17} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stopRecording(false)}
+                  title="Send voice note"
+                  className="flex h-9 w-9 animate-[jatext-pop-in_0.15s_ease-out] items-center justify-center rounded-full bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.35)]"
+                >
+                  <ArrowUp size={18} />
+                </button>
+              </div>
+            ) : text.trim().length > 0 || picked.length > 0 ? (
               <button
                 type="submit"
                 title="Send"
@@ -1535,11 +1809,11 @@ export default function ChatWindow({
             ) : (
               <button
                 type="button"
-                onClick={() => taRef.current?.focus()}
-                title="Voice messages coming soon"
+                onClick={() => void startRecording()}
+                title="Voice note"
                 className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-black/45 transition-colors hover:bg-black/5 dark:text-white/45 dark:hover:bg-white/10"
               >
-                <AudioLines size={19} />
+                <Mic size={19} />
               </button>
             )}
           </div>
@@ -2001,3 +2275,50 @@ function UndoToast({ label, onUndo }: { label: string; onUndo: () => void }) {
   );
 }
 
+/** Pictures in a grid, voice notes as players, other files as download rows. */
+function AttachmentList({ items, mine }: { items: Attachment[]; mine: boolean }) {
+  const images = items.filter((a) => a.kind === "image" && a.url);
+  const others = items.filter((a) => a.kind !== "image");
+  const chip = mine ? "bg-white/15" : "bg-black/5 dark:bg-white/10";
+  return (
+    <div className="mb-1 flex flex-col gap-1.5">
+      {images.length > 0 && (
+        <div className={`grid gap-1 ${images.length === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
+          {images.map((a, i) => (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              key={`${a.url}-${i}`}
+              src={a.url}
+              alt={a.name}
+              draggable={false}
+              className="max-h-64 w-full rounded-xl object-cover"
+            />
+          ))}
+        </div>
+      )}
+      {others.map((a, i) =>
+        a.kind === "audio" ? (
+          <div key={`${a.url}-${i}`} className="flex flex-col gap-1">
+            <audio controls preload="metadata" src={a.url || undefined} className="h-9 max-w-full" />
+            {a.duration !== undefined && (
+              <span className="text-[11px] opacity-70">{formatDuration(a.duration)}</span>
+            )}
+          </div>
+        ) : (
+          <a
+            key={`${a.url}-${i}`}
+            href={a.url || undefined}
+            target="_blank"
+            rel="noopener noreferrer"
+            download={a.name}
+            className={`flex items-center gap-2 rounded-xl px-2.5 py-2 text-[13px] ${chip}`}
+          >
+            <FileText size={16} className="shrink-0" />
+            <span className="min-w-0 flex-1 truncate">{a.name}</span>
+            <span className="shrink-0 text-[11px] opacity-60">{formatBytes(a.size)}</span>
+          </a>
+        )
+      )}
+    </div>
+  );
+}
