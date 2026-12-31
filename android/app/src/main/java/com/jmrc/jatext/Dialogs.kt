@@ -1,5 +1,12 @@
 package com.jmrc.jatext
 
+import android.view.WindowManager
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.window.DialogWindowProvider
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -61,7 +68,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -115,20 +121,14 @@ fun GlassDialog(
         }
     }
 
-    val scrim by animateFloatAsState(
-        targetValue = if (show) 1f else 0f,
-        animationSpec = tween(200),
-        label = "scrim",
-    )
-
     Dialog(
         onDismissRequest = close,
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = true, dismissOnClickOutside = true),
     ) {
+        NoDimDialogWindow()
         Box(
             Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.25f * scrim))
                 .padding(16.dp)
                 .clickable(onClick = close),
             contentAlignment = Alignment.Center,
@@ -152,6 +152,42 @@ fun GlassDialog(
             }
         }
     }
+}
+
+/** Removes the dim the Dialog window puts behind a popup, so popups sit over the page with no grey layer. */
+@Composable
+internal fun NoDimDialogWindow() {
+    val view = LocalView.current
+    SideEffect {
+        (view.parent as? DialogWindowProvider)?.window?.let {
+            it.setDimAmount(0f)
+            it.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        }
+    }
+}
+
+/** Header for a You subpage: back arrow and page name, Done on the right. */
+@Composable
+internal fun SubpageTitle(title: String, onBack: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.Filled.ArrowBack, contentDescription = "Back")
+        }
+        Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        TextButton(onClick = onBack) {
+            Text("Done", color = Blue, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+private fun subpageTitle(section: String): String = when (section) {
+    "account" -> "Account"
+    "appearance" -> "Appearance"
+    "notifications" -> "Notifications"
+    else -> "Settings"
 }
 
 @Composable
@@ -553,6 +589,7 @@ fun SettingsPanel(
     close: () -> Unit,
     onOpenMessage: (conversationId: String, messageId: String) -> Unit,
     inPage: Boolean,
+    section: String = "all",
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -620,7 +657,7 @@ fun SettingsPanel(
 
     // The page sits under the status bar, so its title starts below it.
     Column(if (inPage) Modifier.fillMaxSize().statusBarsPadding() else Modifier.fillMaxWidth()) {
-        ModalTitle("Settings", close)
+        if (section == "all") ModalTitle("Settings", close) else SubpageTitle(subpageTitle(section), close)
         Column(
             Modifier
                 .then(if (inPage) Modifier.fillMaxSize() else Modifier.heightIn(max = 600.dp))
@@ -628,6 +665,17 @@ fun SettingsPanel(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = if (inPage) PHONE_NAV_INSET + 40.dp else 20.dp),
         ) {
+            if (section == "notifications") {
+                Box(Modifier.fillMaxWidth().padding(top = 72.dp), contentAlignment = Alignment.Center) {
+                    Text(
+                        "Oops, we havent got any new features! Come back later.",
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        fontSize = 15.sp,
+                    )
+                }
+            }
+            if (section == "all" || section == "account") {
             // Banner with the avatar overlapping its bottom edge.
             Box(Modifier.fillMaxWidth().height(96.dp).clip(RoundedCornerShape(18.dp)).background(Brush2).clickable {
                 bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -751,6 +799,9 @@ fun SettingsPanel(
                 ) { Text("Save username") }
             }
 
+            }
+
+            if (section == "all" || section == "appearance") {
             Spacer(Modifier.height(18.dp))
             Text("Theme", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             Spacer(Modifier.height(6.dp))
@@ -783,6 +834,9 @@ fun SettingsPanel(
                 }
             }
 
+            }
+
+            if (section == "all") {
             if (starredCount > 0) {
                 Spacer(Modifier.height(18.dp))
                 OutlinedButton(
@@ -824,6 +878,7 @@ fun SettingsPanel(
                 Icon(Icons.Filled.ExitToApp, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color(0xFFEF4444))
                 Spacer(Modifier.width(8.dp))
                 Text("Sign out", color = Color(0xFFEF4444))
+            }
             }
 
             message?.let {

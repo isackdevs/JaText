@@ -16,21 +16,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
  * The phone's You tab: the ported You screen (YouHub.kt) at the top level. Account, Appearance
- * and Notifications open the existing settings page; Inbox, Starred, Blocked, Reports and
- * Send announcement open their dialogs.
+ * and Notifications each open their own page; Inbox, Starred, Blocked, Reports and Send
+ * announcement open their dialogs; Sign out ends the session.
  */
 @Composable
 fun YouTab(
@@ -40,19 +40,29 @@ fun YouTab(
     onOpenMessage: (conversationId: String, messageId: String) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    // The subpage that is open: null for the You screen itself.
+    // The page that is open: null for the You screen itself.
     var subpage by remember { mutableStateOf<String?>(null) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var showStatus by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<String?>(null) }
-    var starredCount by remember { mutableStateOf(0) }
+    var starredCount by remember { mutableIntStateOf(0) }
+    var starredRefresh by remember { mutableIntStateOf(0) }
     var isMod by remember { mutableStateOf(false) }
 
-    // Re-read after a dialog closes, so an unstarred message drops the Starred row.
-    LaunchedEffect(me.id, dialog) {
-        starredCount = runCatching { Repo.starredMessages().size }.getOrDefault(0)
-        isMod = runCatching { Repo.isModerator() }.getOrDefault(false)
+    // Keyed on the account only, and a failed read keeps the last known value. A dialog opening
+    // therefore never hides the Owner Only or Starred rows even for a moment.
+    LaunchedEffect(me.id) {
+        isMod = runCatching { Repo.isModerator() }.getOrElse { isMod }
+    }
+    // Re-read the starred count when a dialog closes, so an unstarred message drops the row.
+    LaunchedEffect(me.id, starredRefresh) {
+        starredCount = runCatching { Repo.starredMessages().size }.getOrElse { starredCount }
+    }
+
+    val closeDialog: () -> Unit = {
+        dialog = null
+        starredRefresh++
     }
 
     BackHandler(enabled = subpage != null) { subpage = null }
@@ -107,6 +117,7 @@ fun YouTab(
                             else -> subpage = id
                         }
                     },
+                    onSignOut = { vm.signOut() },
                 )
             } else {
                 SettingsPanel(
@@ -116,17 +127,22 @@ fun YouTab(
                     close = { subpage = null },
                     onOpenMessage = onOpenMessage,
                     inPage = true,
+                    section = when (sub) {
+                        "profile" -> "account"
+                        "appearance" -> "appearance"
+                        else -> "notifications"
+                    },
                 )
             }
         }
     }
 
     when (dialog) {
-        "inbox" -> InboxDialog(me = me, dark = dark, onClose = { dialog = null })
-        "starred" -> StarredDialog(vm = vm, dark = dark, onClose = { dialog = null }, onOpen = onOpenMessage)
-        "blocked" -> BlockedUsersDialog(dark = dark, onClose = { dialog = null })
-        "reports" -> ReportsDialog(dark = dark, onClose = { dialog = null })
-        "announce" -> AnnouncementDialog(dark = dark, onClose = { dialog = null })
+        "inbox" -> InboxDialog(me = me, dark = dark, onClose = closeDialog)
+        "starred" -> StarredDialog(vm = vm, dark = dark, onClose = closeDialog, onOpen = onOpenMessage)
+        "blocked" -> BlockedUsersDialog(dark = dark, onClose = closeDialog)
+        "reports" -> ReportsDialog(dark = dark, onClose = closeDialog)
+        "announce" -> AnnouncementDialog(dark = dark, onClose = closeDialog)
     }
 
     if (showStatus) {
