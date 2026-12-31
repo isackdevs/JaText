@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import io.github.jan.supabase.realtime.RealtimeChannel
 import io.github.jan.supabase.realtime.channel
@@ -27,7 +28,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -47,9 +49,10 @@ object OnlineState {
 }
 
 /**
- * Realtime presence: I am online while the app is in the foreground and the socket
- * is up. Going to the background (or closing the app) removes me, so others see me
- * offline. Coming back to the foreground tracks me again.
+ * Realtime presence, the same model as the web app: one channel for the whole signed-in
+ * session, with my presence tracked while the socket is subscribed AND the app is in the
+ * foreground. Leaving the foreground untracks me, so others see me offline; returning
+ * tracks me again. The channel itself is never torn down and rebuilt in between.
  */
 object PresenceControl {
     private val active = MutableStateFlow(true)
@@ -63,34 +66,46 @@ object PresenceControl {
 
     /** Runs for as long as the signed-in session does (cancelled on sign-out). */
     suspend fun run(uid: String) {
-        active.collectLatest { on ->
-            if (!on) return@collectLatest
-            val ch = supabase.channel("online") {
-                presence { key = uid }
-            }
-            try {
-                coroutineScope {
-                    launch {
-                        ch.presenceChangeFlow().collect {
-                            OnlineState.ids = ch.currentPresences<PresenceUser>().map { it.user_id }.toSet()
-                        }
+        val ch = supabase.channel("online") {
+            presence { key = uid }
+        }
+        try {
+            coroutineScope {
+                launch {
+                    ch.presenceChangeFlow().collect {
+                        OnlineState.ids = ch.currentPresences<PresenceUser>().map { it.user_id }.toSet()
                     }
-                    // Track each time the socket is subscribed, so a reconnect keeps me online.
-                    launch {
-                        ch.status.collect { status ->
-                            if (status == RealtimeChannel.Status.SUBSCRIBED) {
-                                runCatching { ch.track(buildJsonObject { put("user_id", uid) }) }
+                }
+                // Track when the socket is subscribed and I am in the foreground. Subscribing again
+                // after a reconnect tracks me again. Leaving the foreground untracks me.
+                launch {
+                    combine(ch.status, active) { status, foreground ->
+                        status == RealtimeChannel.Status.SUBSCRIBED && foreground
+                    }
+                        .distinctUntilChanged()
+                        .collect { online ->
+                            if (online) {
+                                runCatching {
+                                    ch.track(
+                                        buildJsonObject {
+                                            put("user_id", uid)
+                                            put("online_at", java.time.Instant.now().toString())
+                                        },
+                                    )
+                                }
+                            } else {
+                                runCatching { ch.untrack() }
                             }
                         }
-                    }
-                    runCatching { ch.subscribe() }
-                    awaitCancellation()
                 }
-            } finally {
-                withContext(NonCancellable) {
-                    runCatching { supabase.realtime.removeChannel(ch) }
-                }
+                runCatching { ch.subscribe() }
+                awaitCancellation()
             }
+        } finally {
+            withContext(NonCancellable) {
+                runCatching { supabase.realtime.removeChannel(ch) }
+            }
+            OnlineState.ids = emptySet()
         }
     }
 }
@@ -105,11 +120,13 @@ fun PresenceDot(online: Boolean, avatarSize: Int, modifier: Modifier = Modifier)
         animationSpec = tween(300),
         label = "presence",
     )
+    // The cut-out matches the web: white in light mode, #101216 in dark mode.
+    val cutOut = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFF101216) else Color.White
     Box(
         modifier
             .size(dot + 4.dp)
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.background),
+            .background(cutOut),
     ) {
         Box(
             Modifier
@@ -128,6 +145,7 @@ fun PresenceDot(online: Boolean, avatarSize: Int, modifier: Modifier = Modifier)
                 .padding(2.dp)
                 .size(dot)
                 .clip(CircleShape)
+                .background(Color(0xFF101216))
                 .border(2.5.dp, Color(0xFF8E8E93), CircleShape)
                 .graphicsLayer {
                     alpha = 1f - t
