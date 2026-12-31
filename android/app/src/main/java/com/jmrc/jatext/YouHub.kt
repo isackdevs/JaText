@@ -101,6 +101,7 @@ fun YouHubRootScreen(
     isMod: Boolean,
     onOpenCustomStatusDialog: () -> Unit,
     onSelectSubpage: (String) -> Unit,
+    onSignOut: () -> Unit,
     onCloseModal: (() -> Unit)? = null,
 ) {
     val rootScroll = rememberScrollState()
@@ -701,6 +702,29 @@ fun YouHubRootScreen(
                         }
                     }
                 }
+
+                // Sign out sits last: below Owner Only for moderators, below Blocked users otherwise.
+                Spacer(Modifier.height(14.dp))
+                YouSettingsCard(
+                    cardBgColor = cardBgColor,
+                    cardBorderColor = cardBorderColor,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSignOut() }
+                            .padding(horizontal = 16.dp, vertical = 14.5.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Sign out",
+                            color = Color(0xFFEF4444),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
             }
         }
 
@@ -824,6 +848,7 @@ internal fun CustomStatusBubbleEditDialog(
     }
 
     Dialog(onDismissRequest = onDismiss) {
+        NoDimDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
