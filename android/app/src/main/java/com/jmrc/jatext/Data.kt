@@ -16,6 +16,7 @@ import io.github.jan.supabase.storage.storage
 import io.ktor.http.ContentType
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -101,6 +102,8 @@ data class MessageRow(
     val unsent_at: String? = null,
     val is_forwarded: Boolean = false,
     val attachments: List<AttachmentRow>? = null,
+    /** Poll question and options; votes are in poll_votes. */
+    val poll: PollData? = null,
 )
 
 @Serializable
@@ -249,6 +252,30 @@ object Repo {
         }.decodeList<MessageRow>().reversed()
 
     /** Messages at or after [since] (inclusive; duplicates are dropped by id on the client). */
+    /** Creates a poll (2 to 10 options). The database checks the rules and returns the message. */
+    suspend fun createPoll(conversationId: String, question: String, options: List<String>): MessageRow {
+        val row = supabase.postgrest.rpc("create_poll", buildJsonObject {
+            put("p_conversation", conversationId)
+            put("p_question", question)
+            put("p_options", JsonArray(options.map { JsonPrimitive(it) }))
+        }).decodeSingle<MessageRow>()
+        Push.notifyRecipients(row.id)
+        return row
+    }
+
+    /** One vote per person; a second tap leaves the first vote in place. */
+    suspend fun votePoll(messageId: String, option: Int) {
+        supabase.postgrest.rpc("vote_poll", buildJsonObject {
+            put("p_message", messageId)
+            put("p_option", option)
+        })
+    }
+
+    /** Votes for these polls. Only people in the chat can read them. */
+    suspend fun pollVotes(messageIds: List<String>): List<PollVoteRow> =
+        if (messageIds.isEmpty()) emptyList()
+        else supabase.from("poll_votes").select { filter { isIn("message_id", messageIds) } }.decodeList<PollVoteRow>()
+
     suspend fun messagesSince(conversationId: String, since: String?): List<MessageRow> =
         supabase.from("messages").select {
             filter {

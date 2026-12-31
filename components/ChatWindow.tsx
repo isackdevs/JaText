@@ -44,6 +44,7 @@ import ChatThemeModal from "@/components/ChatThemeModal";
 import { isChatThemeKey, themeBackground, useIsWide, type ChatThemeKey, type ThemePick } from "@/utils/chatThemes";
 import Avatar from "@/components/Avatar";
 import { PlusMenu, ScheduleModal, ScheduledList, type PlusChoice } from "@/components/Scheduling";
+import { PollBlock, PollModal, usePollVotes } from "@/components/Polls";
 import { getDraft, setDraft } from "@/components/drafts";
 import ProfileModal from "@/components/ProfileModal";
 import ReportUserModal from "@/components/ReportUserModal";
@@ -62,7 +63,7 @@ const TYPING_VISIBLE_MS = 2600;
 const UNDO_MS = 5000;
 const LONG_PRESS_MS = 450;
 const MENU_OUT_MS = 160;
-const MSG_COLS = "id, sender_id, content, created_at, reply_to, unsent_at, is_forwarded, attachments";
+const MSG_COLS = "id, sender_id, content, created_at, reply_to, unsent_at, is_forwarded, attachments, poll";
 const UNSENT_TEXT = "This message was unsended.";
 
 /** Database id of a message (optimistic copies keep the real id in real_id). */
@@ -151,6 +152,13 @@ export default function ChatWindow({
   }, [text, conversation.id]);
   const [otherTyping, setOtherTyping] = useState(false);
   const [showSchedule, setShowSchedule] = useState(false);
+  const [showPoll, setShowPoll] = useState(false);
+  // Poll votes for the polls in this chat, kept live.
+  const pollIds = useMemo(
+    () => messages.filter((m) => m.poll && !m.unsent_at).map((m) => m.id),
+    [messages]
+  );
+  const polls = usePollVotes(conversation.id, pollIds, user.id);
   const [scheduleRefresh, setScheduleRefresh] = useState(0);
   const [picked, setPicked] = useState<PickedFile[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1548,6 +1556,18 @@ export default function ChatWindow({
                     )}
                     {m.unsent_at ? (
                       <span className="italic opacity-70">{UNSENT_TEXT}</span>
+                    ) : m.poll ? (
+                      <PollBlock
+                        messageId={m.id}
+                        poll={m.poll}
+                        votes={polls.votes[m.id] ?? []}
+                        meId={user.id}
+                        mine={mine}
+                        onVote={async (pid, option) => {
+                          const err = await polls.cast(pid, option);
+                          if (err) setNotice(err);
+                        }}
+                      />
                     ) : (
                       m.content
                     )}
@@ -1755,7 +1775,7 @@ export default function ChatWindow({
               onPick={(choice: PlusChoice) => {
                 if (choice === "schedule") setShowSchedule(true);
                 else if (choice === "attachments") fileInputRef.current?.click();
-                else setNotice("Polls are coming soon.");
+                else if (choice === "poll") setShowPoll(true);
               }}
             />
             {rec && (
@@ -2013,6 +2033,14 @@ export default function ChatWindow({
             )}
           </div>
         </Sheet>
+      )}
+
+      {showPoll && (
+        <PollModal
+          conversationId={conversation.id}
+          onClose={() => setShowPoll(false)}
+          onSent={() => setNotice("Poll sent.")}
+        />
       )}
 
       {showSchedule && (
