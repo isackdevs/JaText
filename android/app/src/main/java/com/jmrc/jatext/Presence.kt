@@ -5,6 +5,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -127,7 +128,8 @@ object PresenceControl {
 /** Green dot for online, hollow grey ring for offline, cut into the bottom right of an avatar. */
 @Composable
 fun PresenceDot(online: Boolean, avatarSize: Int, modifier: Modifier = Modifier) {
-    val dot = (avatarSize * 0.3f).coerceAtLeast(9f).dp
+    // Matches image-58: a small dot tucked into the bottom-right edge, with a thin cut-out ring.
+    val dot = (avatarSize * 0.2f).coerceAtLeast(8f).dp
     // Cross-fade and scale between the two states, so a change animates.
     val t by animateFloatAsState(
         targetValue = if (online) 1f else 0f,
@@ -138,13 +140,13 @@ fun PresenceDot(online: Boolean, avatarSize: Int, modifier: Modifier = Modifier)
     val cutOut = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFF101216) else Color.White
     Box(
         modifier
-            .size(dot + 4.dp)
+            .size(dot + 3.dp)
             .clip(CircleShape)
             .background(cutOut),
     ) {
         Box(
             Modifier
-                .padding(2.dp)
+                .padding(1.5.dp)
                 .size(dot)
                 .clip(CircleShape)
                 .background(Color(0xFF31D158))
@@ -156,11 +158,11 @@ fun PresenceDot(online: Boolean, avatarSize: Int, modifier: Modifier = Modifier)
         )
         Box(
             Modifier
-                .padding(2.dp)
+                .padding(1.5.dp)
                 .size(dot)
                 .clip(CircleShape)
                 .background(Color(0xFF101216))
-                .border(2.5.dp, Color(0xFF8E8E93), CircleShape)
+                .border(1.5.dp, Color(0xFF8E8E93), CircleShape)
                 .graphicsLayer {
                     alpha = 1f - t
                     scaleX = 1f - 0.5f * t
@@ -178,7 +180,7 @@ fun PresenceAvatar(url: String?, name: String, size: Int, userId: String?, modif
         PresenceDot(
             online = OnlineState.isOnline(userId),
             avatarSize = size,
-            modifier = Modifier.align(Alignment.BottomEnd),
+            modifier = Modifier.align(Alignment.BottomEnd).offset(x = 1.dp, y = 1.dp),
         )
     }
 }

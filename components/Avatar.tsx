@@ -48,24 +48,24 @@ export default function Avatar({
   // The dot sits at the bottom right, cut into the picture by a ring in the
   // surrounding background colour. Green is online; a hollow grey ring is offline.
   // Both states cross-fade and scale, so a change animates.
-  const dot = Math.max(9, Math.round(size * 0.3));
+  const dot = Math.max(8, Math.round(size * 0.2));
   return (
     <span className="relative inline-flex shrink-0" style={{ width: size, height: size }}>
       {avatar}
       <span
         title={online ? "Online" : "Offline"}
         aria-label={online ? "Online" : "Offline"}
-        className="pointer-events-none absolute bottom-0 right-0 rounded-full bg-white ring-[2px] ring-white dark:bg-[#101216] dark:ring-[#101216]"
-        style={{ width: dot + 4, height: dot + 4 }}
+        className="pointer-events-none absolute bottom-0 right-0 translate-x-px translate-y-px rounded-full bg-white ring-[1.5px] ring-white dark:bg-[#101216] dark:ring-[#101216]"
+        style={{ width: dot + 3, height: dot + 3 }}
       >
         <span
-          className={`absolute left-0.5 top-0.5 rounded-full bg-[#31D158] transition-[opacity,transform] duration-300 ease-out ${
+          className={`absolute left-[1.5px] top-[1.5px] rounded-full bg-[#31D158] transition-[opacity,transform] duration-300 ease-out ${
             online ? "scale-100 opacity-100" : "scale-50 opacity-0"
           }`}
           style={{ width: dot, height: dot }}
         />
         <span
-          className={`absolute left-0.5 top-0.5 rounded-full border-[2.5px] border-[#8E8E93] bg-[#101216] transition-[opacity,transform] duration-300 ease-out ${
+          className={`absolute left-[1.5px] top-[1.5px] rounded-full border-[1.5px] border-[#8E8E93] bg-[#101216] transition-[opacity,transform] duration-300 ease-out ${
             online ? "scale-50 opacity-0" : "scale-100 opacity-100"
           }`}
           style={{ width: dot, height: dot }}
