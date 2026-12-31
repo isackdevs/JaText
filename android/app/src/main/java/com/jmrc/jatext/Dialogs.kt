@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -617,7 +618,8 @@ fun SettingsPanel(
         if (uri != null) scope.launch { uploadPicked(uri, "banner", "banner_url") }
     }
 
-    Column(if (inPage) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
+    // The page sits under the status bar, so its title starts below it.
+    Column(if (inPage) Modifier.fillMaxSize().statusBarsPadding() else Modifier.fillMaxWidth()) {
         ModalTitle("Settings", close)
         Column(
             Modifier
