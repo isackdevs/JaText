@@ -60,6 +60,7 @@ data class ProfileRow(
     val bio: String? = null,
     val pronouns: String? = null,
     val banner_url: String? = null,
+    val custom_status: String? = null,
 )
 
 /** The other person's receipt marks in a chat. Times are server ISO strings. */

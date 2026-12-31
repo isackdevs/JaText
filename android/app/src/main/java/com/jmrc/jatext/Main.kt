@@ -140,17 +140,15 @@ fun MainScreen(vm: AppViewModel, dark: Boolean) {
                             showProfileRow = false,
                             bottomInset = PHONE_NAV_INSET,
                         )
-                        PhoneTab.You -> SettingsPanel(
+                        PhoneTab.You -> YouTab(
                             vm = vm,
                             me = me,
                             dark = dark,
-                            close = { phoneTab = PhoneTab.Chats },
                             onOpenMessage = { convId, messageId ->
                                 phoneTab = PhoneTab.Chats
                                 vm.activeId = convId
                                 vm.jump = JumpTo(convId, messageId)
                             },
-                            inPage = true,
                         )
                         else -> WipPage(dark = dark)
                     }
