@@ -538,6 +538,21 @@ fun SettingsDialog(
     onClose: () -> Unit,
     onOpenMessage: (conversationId: String, messageId: String) -> Unit = { _, _ -> },
 ) {
+    GlassDialog(dark = dark, width = 400, onClose = onClose) { close ->
+        SettingsPanel(vm = vm, me = me, dark = dark, close = close, onOpenMessage = onOpenMessage, inPage = false)
+    }
+}
+
+/** Settings content. [inPage] fills the screen (the phone's You tab); otherwise it sits in the glass dialog. */
+@Composable
+fun SettingsPanel(
+    vm: AppViewModel,
+    me: ProfileRow,
+    dark: Boolean,
+    close: () -> Unit,
+    onOpenMessage: (conversationId: String, messageId: String) -> Unit,
+    inPage: Boolean,
+) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     // Starred messages: the row only shows when at least one still exists.
@@ -602,222 +617,220 @@ fun SettingsDialog(
         if (uri != null) scope.launch { uploadPicked(uri, "banner", "banner_url") }
     }
 
-    GlassDialog(dark = dark, width = 400, onClose = onClose) { close ->
-        Column(Modifier.fillMaxWidth()) {
-            ModalTitle("Settings", close)
-            Column(
-                Modifier
-                    .heightIn(max = 600.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 20.dp),
-            ) {
-                // Banner with the avatar overlapping its bottom edge.
-                Box(Modifier.fillMaxWidth().height(96.dp).clip(RoundedCornerShape(18.dp)).background(Brush2).clickable {
-                    bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }) {
-                    if (!me.banner_url.isNullOrBlank()) {
-                        coil.compose.AsyncImage(
-                            model = me.banner_url,
-                            contentDescription = null,
-                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    if (uploading == "banner") {
-                        Text("Uploading...", color = Color.White, fontSize = 12.sp, modifier = Modifier.align(Alignment.Center))
-                    }
-                }
-                Box(Modifier.align(Alignment.CenterHorizontally).negativeTop(30.dp)) {
-                    Box(
-                        Modifier
-                            .clip(CircleShape)
-                            .clickable {
-                                avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            },
-                    ) {
-                        Avatar(url = me.avatar_url, name = displayName(me), size = 76)
-                    }
-                    Box(
-                        Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(Blue),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Filled.Camera, contentDescription = "Change photo", tint = Color.White, modifier = Modifier.size(14.dp))
-                    }
-                }
-
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = pronouns,
-                    onValueChange = { pronouns = it },
-                    label = { Text("Pronouns") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = bio,
-                    onValueChange = { bio = it.take(160) },
-                    label = { Text("Bio") },
-                    maxLines = 3,
-                    supportingText = { Text("${bio.length}/160") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = {
-                        scope.launch {
-                            saving = true
-                            try {
-                                val trimmedName = name.trim()
-                                Repo.updateProfile(me.id, buildJsonObject {
-                                    put("full_name", trimmedName)
-                                    put("bio", bio.trim().ifEmpty { null })
-                                    put("pronouns", pronouns.trim().ifEmpty { null })
-                                })
-                                vm.updateMe(me.copy(full_name = trimmedName, bio = bio.trim().ifEmpty { null }, pronouns = pronouns.trim().ifEmpty { null }))
-                                savedFlash = true
-                                delay(1500)
-                                savedFlash = false
-                            } catch (e: Exception) {
-                                message = e.message ?: "Could not save"
-                            }
-                            saving = false
-                        }
-                    },
-                    enabled = !saving,
-                    shape = CircleShape,
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Blue),
-                ) { Text(if (savedFlash) "Saved" else if (saving) "Saving..." else "Save profile", fontWeight = FontWeight.Medium) }
-
-                Spacer(Modifier.height(18.dp))
-                OutlinedTextField(
-                    value = usernameInput,
-                    onValueChange = { usernameInput = it.lowercase().filter { c -> c.isLetterOrDigit() || c == '_' }.take(20) },
-                    label = { Text("Username") },
-                    prefix = { Text("@") },
-                    singleLine = true,
-                    enabled = cooldownText == null,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                cooldownText?.let {
-                    Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.padding(top = 4.dp))
-                }
-                if (cooldownText == null) {
-                    OutlinedButton(
-                        onClick = {
-                            val clean = usernameInput.trim().lowercase()
-                            if (clean.isEmpty() || clean == (me.username ?: "")) return@OutlinedButton
-                            scope.launch {
-                                try {
-                                    Repo.setUsername(clean)
-                                    vm.updateMe(me.copy(username = clean, username_changed_at = OffsetDateTime.now().toString()))
-                                    message = "Username saved"
-                                } catch (e: Exception) {
-                                    message = e.message ?: "Could not change username"
-                                }
-                            }
-                        },
-                        shape = CircleShape,
-                        modifier = Modifier.padding(top = 8.dp).fillMaxWidth(),
-                    ) { Text("Save username") }
-                }
-
-                Spacer(Modifier.height(18.dp))
-                Text("Theme", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(50))
-                        .background(Color.Black.copy(alpha = 0.05f))
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    listOf("light" to "Light", "dark" to "Dark", "auto" to "Auto").forEach { (id, label) ->
-                        val selected = vm.themePref == id
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(50))
-                                .background(if (selected) BlueBrush else androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color.Transparent, Color.Transparent)))
-                                .clickable { vm.setTheme(id) }
-                                .padding(vertical = 7.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                label,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                            )
-                        }
-                    }
-                }
-
-                if (starredCount > 0) {
-                    Spacer(Modifier.height(18.dp))
-                    OutlinedButton(
-                        onClick = { showStarred = true },
-                        shape = CircleShape,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Filled.Star, contentDescription = null, tint = Blue, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Starred messages", modifier = Modifier.weight(1f))
-                        Text(
-                            "$starredCount",
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(18.dp))
-                SettingsActionRow(Icons.Filled.Notifications, "Inbox", dark) { openInbox = true }
-                Spacer(Modifier.height(8.dp))
-                SettingsActionRow(Icons.Filled.Block, "Blocked users", dark) { openBlocked = true }
-                if (isMod) {
-                    Spacer(Modifier.height(8.dp))
-                    SettingsActionRow(Icons.Filled.Flag, "Reports", dark) { openReports = true }
-                    Spacer(Modifier.height(8.dp))
-                    SettingsActionRow(Icons.Filled.Info, "Send announcement", dark) { openAnnounce = true }
-                }
-
-                Spacer(Modifier.height(18.dp))
-                OutlinedButton(
-                    onClick = {
-                        close()
-                        vm.signOut()
-                    },
-                    shape = CircleShape,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Icon(Icons.Filled.ExitToApp, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color(0xFFEF4444))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Sign out", color = Color(0xFFEF4444))
-                }
-
-                message?.let {
-                    Text(
-                        it,
-                        fontSize = 12.sp,
-                        color = Blue,
-                        modifier = Modifier.padding(top = 10.dp),
+    Column(if (inPage) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
+        ModalTitle("Settings", close)
+        Column(
+            Modifier
+                .then(if (inPage) Modifier.fillMaxSize() else Modifier.heightIn(max = 600.dp))
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = if (inPage) PHONE_NAV_INSET + 40.dp else 20.dp),
+        ) {
+            // Banner with the avatar overlapping its bottom edge.
+            Box(Modifier.fillMaxWidth().height(96.dp).clip(RoundedCornerShape(18.dp)).background(Brush2).clickable {
+                bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }) {
+                if (!me.banner_url.isNullOrBlank()) {
+                    coil.compose.AsyncImage(
+                        model = me.banner_url,
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
+                if (uploading == "banner") {
+                    Text("Uploading...", color = Color.White, fontSize = 12.sp, modifier = Modifier.align(Alignment.Center))
+                }
+            }
+            Box(Modifier.align(Alignment.CenterHorizontally).negativeTop(30.dp)) {
+                Box(
+                    Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            avatarPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                ) {
+                    Avatar(url = me.avatar_url, name = displayName(me), size = 76)
+                }
+                Box(
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Blue),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Filled.Camera, contentDescription = "Change photo", tint = Color.White, modifier = Modifier.size(14.dp))
+                }
+            }
+
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("Name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = pronouns,
+                onValueChange = { pronouns = it },
+                label = { Text("Pronouns") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = bio,
+                onValueChange = { bio = it.take(160) },
+                label = { Text("Bio") },
+                maxLines = 3,
+                supportingText = { Text("${bio.length}/160") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = {
+                    scope.launch {
+                        saving = true
+                        try {
+                            val trimmedName = name.trim()
+                            Repo.updateProfile(me.id, buildJsonObject {
+                                put("full_name", trimmedName)
+                                put("bio", bio.trim().ifEmpty { null })
+                                put("pronouns", pronouns.trim().ifEmpty { null })
+                            })
+                            vm.updateMe(me.copy(full_name = trimmedName, bio = bio.trim().ifEmpty { null }, pronouns = pronouns.trim().ifEmpty { null }))
+                            savedFlash = true
+                            delay(1500)
+                            savedFlash = false
+                        } catch (e: Exception) {
+                            message = e.message ?: "Could not save"
+                        }
+                        saving = false
+                    }
+                },
+                enabled = !saving,
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Blue),
+            ) { Text(if (savedFlash) "Saved" else if (saving) "Saving..." else "Save profile", fontWeight = FontWeight.Medium) }
+
+            Spacer(Modifier.height(18.dp))
+            OutlinedTextField(
+                value = usernameInput,
+                onValueChange = { usernameInput = it.lowercase().filter { c -> c.isLetterOrDigit() || c == '_' }.take(20) },
+                label = { Text("Username") },
+                prefix = { Text("@") },
+                singleLine = true,
+                enabled = cooldownText == null,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            cooldownText?.let {
+                Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.padding(top = 4.dp))
+            }
+            if (cooldownText == null) {
+                OutlinedButton(
+                    onClick = {
+                        val clean = usernameInput.trim().lowercase()
+                        if (clean.isEmpty() || clean == (me.username ?: "")) return@OutlinedButton
+                        scope.launch {
+                            try {
+                                Repo.setUsername(clean)
+                                vm.updateMe(me.copy(username = clean, username_changed_at = OffsetDateTime.now().toString()))
+                                message = "Username saved"
+                            } catch (e: Exception) {
+                                message = e.message ?: "Could not change username"
+                            }
+                        }
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.padding(top = 8.dp).fillMaxWidth(),
+                ) { Text("Save username") }
+            }
+
+            Spacer(Modifier.height(18.dp))
+            Text("Theme", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            Spacer(Modifier.height(6.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.05f))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                listOf("light" to "Light", "dark" to "Dark", "auto" to "Auto").forEach { (id, label) ->
+                    val selected = vm.themePref == id
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (selected) BlueBrush else androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color.Transparent, Color.Transparent)))
+                            .clickable { vm.setTheme(id) }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            label,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        )
+                    }
+                }
+            }
+
+            if (starredCount > 0) {
+                Spacer(Modifier.height(18.dp))
+                OutlinedButton(
+                    onClick = { showStarred = true },
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Icon(Icons.Filled.Star, contentDescription = null, tint = Blue, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Starred messages", modifier = Modifier.weight(1f))
+                    Text(
+                        "$starredCount",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(18.dp))
+            SettingsActionRow(Icons.Filled.Notifications, "Inbox", dark) { openInbox = true }
+            Spacer(Modifier.height(8.dp))
+            SettingsActionRow(Icons.Filled.Block, "Blocked users", dark) { openBlocked = true }
+            if (isMod) {
+                Spacer(Modifier.height(8.dp))
+                SettingsActionRow(Icons.Filled.Flag, "Reports", dark) { openReports = true }
+                Spacer(Modifier.height(8.dp))
+                SettingsActionRow(Icons.Filled.Info, "Send announcement", dark) { openAnnounce = true }
+            }
+
+            Spacer(Modifier.height(18.dp))
+            OutlinedButton(
+                onClick = {
+                    close()
+                    vm.signOut()
+                },
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Filled.ExitToApp, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color(0xFFEF4444))
+                Spacer(Modifier.width(8.dp))
+                Text("Sign out", color = Color(0xFFEF4444))
+            }
+
+            message?.let {
+                Text(
+                    it,
+                    fontSize = 12.sp,
+                    color = Blue,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
             }
         }
     }

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { useRouter } from "next/navigation";
 import {
   Image as ImageIcon,
   MessageSquareText,
@@ -13,7 +12,6 @@ import {
 import { createClient } from "@/utils/supabase/client";
 import Avatar from "@/components/Avatar";
 import PeopleModal from "@/components/PeopleModal";
-import SettingsModal from "@/components/SettingsModal";
 import { useInboxUnread } from "@/utils/inbox";
 import { displayName, handle, sidebarStamp } from "@/utils/format";
 import type { Conversation, Profile, UserInfo } from "@/types";
@@ -27,6 +25,7 @@ export default function Sidebar({
   onSelect,
   onCreate,
   onProfileUpdated,
+  onOpenSettings,
 }: {
   user: UserInfo;
   conversations: Conversation[];
@@ -36,12 +35,11 @@ export default function Sidebar({
   onSelect: (id: string) => void;
   onCreate: (id: string, profile: Profile) => void;
   onProfileUpdated: (u: UserInfo) => void;
+  onOpenSettings: () => void;
 }) {
   const supabase = useMemo(() => createClient(), []);
-  const router = useRouter();
   const [query, setQuery] = useState("");
   const [showPeople, setShowPeople] = useState(false);
-  const [showSettings, setShowSettings] = useState(false);
   const inboxUnread = useInboxUnread(user.id);
 
   const q = query.trim().toLowerCase();
@@ -52,12 +50,6 @@ export default function Sidebar({
           (c.other.username ?? "").toLowerCase().includes(q)
       )
     : conversations;
-
-  const handleSignedOut = () => {
-    setShowSettings(false);
-    router.replace("/login");
-    router.refresh();
-  };
 
   return (
     <>
@@ -73,7 +65,7 @@ export default function Sidebar({
       {/* Profile picture: opens Settings. Carries the unread glow from the old footer. */}
       <button
         type="button"
-        onClick={() => setShowSettings(true)}
+        onClick={onOpenSettings}
         title="Settings"
         className="relative flex h-11 w-11 items-center justify-center rounded-full transition-transform duration-150 active:scale-95"
       >
@@ -185,15 +177,6 @@ export default function Sidebar({
         />
       )}
 
-      {showSettings && (
-        <SettingsModal
-          user={user}
-          conversations={conversations}
-          onClose={() => setShowSettings(false)}
-          onUpdated={onProfileUpdated}
-          onSignedOut={handleSignedOut}
-        />
-      )}
     </aside>
     </>
   );

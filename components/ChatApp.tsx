@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { MessageCircle } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import Sidebar from "@/components/Sidebar";
+import SettingsModal from "@/components/SettingsModal";
 import ChatWindow from "@/components/ChatWindow";
 import { CONVERSATIONS_CHANGED } from "@/utils/chatActions";
 import { PresenceContext } from "@/components/Presence";
@@ -53,6 +54,8 @@ export default function ChatApp() {
     void ensurePush(supabase);
   }, [supabase]);
   const router = useRouter();
+  // Settings opens in the main pane (not a popup), like the phone's You tab.
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const searchParams = useSearchParams();
   const activeId = searchParams.get("c");
   // Set when arriving from Starred messages: scroll to this message.
@@ -505,17 +508,37 @@ export default function ChatApp() {
         user={user}
         conversations={conversations}
         activeId={activeId}
-        mobileVisible={!activeId}
+        mobileVisible={!activeId && !settingsOpen}
         requestCount={requestCount}
-        onSelect={(id) => select(id)}
-        onCreate={onCreate}
+        onSelect={(id) => {
+          setSettingsOpen(false);
+          select(id);
+        }}
+        onCreate={(id, profile) => {
+          setSettingsOpen(false);
+          onCreate(id, profile);
+        }}
         onProfileUpdated={(u) => setUser(u)}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       <section
-        className={`relative min-w-0 flex-1 ${activeId ? "flex" : "hidden md:flex"}`}
+        className={`relative min-w-0 flex-1 ${activeId || settingsOpen ? "flex" : "hidden md:flex"}`}
       >
-        {activeConversation ? (
+        {settingsOpen ? (
+          <SettingsModal
+            variant="page"
+            user={user}
+            conversations={conversations}
+            onClose={() => setSettingsOpen(false)}
+            onUpdated={(u) => setUser(u)}
+            onSignedOut={() => {
+              setSettingsOpen(false);
+              router.replace("/login");
+              router.refresh();
+            }}
+          />
+        ) : activeConversation ? (
           <ChatWindow
             key={activeConversation.id}
             user={user}
