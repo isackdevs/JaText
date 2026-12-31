@@ -45,7 +45,7 @@ function b64urlDecode(s: string): Uint8Array {
 // The browser sends the request as a simple POST (no preflight), but answer preflights too.
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-jatext-cron",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -66,6 +66,18 @@ async function dbSelect<T>(path: string): Promise<T[]> {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { headers: serviceHeaders() });
   if (!res.ok) throw new Error(`select ${path.split("?")[0]} failed: ${res.status} ${await res.text()}`);
   return (await res.json()) as T[];
+}
+
+// True when the header is the scheduler's secret. The database holds it in vault and only
+// service_role may ask (check_cron_secret), so no secret lives in this function's env.
+async function isCronSecret(value: string): Promise<boolean> {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/check_cron_secret`, {
+    method: "POST",
+    headers: { ...serviceHeaders(), "Content-Type": "application/json" },
+    body: JSON.stringify({ p: value }),
+  });
+  if (!res.ok) return false;
+  return (await res.json()) === true;
 }
 
 async function dbDelete(path: string): Promise<void> {
@@ -281,10 +293,23 @@ Deno.serve(async (req) => {
   try {
     const payload = await req.json().catch(() => ({}));
     const bearer = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
-    const callerId = await userIdFromToken(
-      typeof payload.access_token === "string" ? payload.access_token : bearer,
-    );
-    if (!callerId) return json({ error: "Not signed in" }, 401);
+    // Scheduled messages: the database calls us with the scheduler secret and no user token.
+    // The message's own sender is then the person we notify for.
+    const cronHeader = req.headers.get("x-jatext-cron") ?? "";
+    const trustedCron = cronHeader.length >= 32 && (await isCronSecret(cronHeader));
+    let callerId: string | null = null;
+    if (trustedCron) {
+      const sid = typeof payload.message_id === "string" ? payload.message_id : "";
+      if (!UUID.test(sid)) return json({ error: "message_id is required" }, 400);
+      const senderRows = await dbSelect<{ sender_id: string }>(`messages?select=sender_id&id=eq.${sid}`);
+      callerId = senderRows[0]?.sender_id ?? null;
+      if (!callerId) return json({ error: "Not found" }, 404);
+    } else {
+      callerId = await userIdFromToken(
+        typeof payload.access_token === "string" ? payload.access_token : bearer,
+      );
+      if (!callerId) return json({ error: "Not signed in" }, 401);
+    }
 
     const me = await dbSelect<{ full_name: string | null; username: string | null; avatar_url: string | null }>(
       `profiles?select=full_name,username,avatar_url&id=eq.${callerId}`,
