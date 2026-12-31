@@ -41,6 +41,7 @@ import {
   type Attachment,
 } from "@/components/attachments";
 import ChatThemeModal from "@/components/ChatThemeModal";
+import { transcribeVoiceNote } from "@/components/transcribe";
 import { isChatThemeKey, themeBackground, useIsWide, type ChatThemeKey, type ThemePick } from "@/utils/chatThemes";
 import Avatar from "@/components/Avatar";
 import { PlusMenu, ScheduleModal, ScheduledList, type PlusChoice } from "@/components/Scheduling";
@@ -189,6 +190,16 @@ export default function ChatWindow({
   // My active timeout or ban (only one shows). Enforced in the database too.
   const [sanction, setSanction] = useState<{ kind: string; expires_at: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Voice-note transcripts, saved on this device only.
+  const [transcripts, setTranscripts] = useState<Record<string, string>>({});
+  const [transcribing, setTranscribing] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    try {
+      setTranscripts(JSON.parse(window.localStorage.getItem("jatext-transcripts") ?? "{}"));
+    } catch {
+      /* unreadable storage: start empty */
+    }
+  }, []);
   // Chat actions menu (top right), search, report, confirmations, and blocks.
   const [actionsOpen, setActionsOpen] = useState(false);
   // Where the ⋮ button sits on screen, so the menu opens right under it.
@@ -1094,6 +1105,34 @@ export default function ChatWindow({
     setNotice("Report sent. Check your inbox in Settings.");
   };
 
+  // Transcribe a voice note on this device.
+  const transcribeVoice = async (m: ChatMessage, url: string) => {
+    const id = dbId(m);
+    if (transcribing[id]) return;
+    setTranscribing((t) => ({ ...t, [id]: true }));
+    try {
+      const blob = await (await fetch(url)).blob();
+      const text = await transcribeVoiceNote(blob);
+      setTranscripts((prev) => {
+        const next = { ...prev, [id]: text };
+        try {
+          window.localStorage.setItem("jatext-transcripts", JSON.stringify(next));
+        } catch {
+          /* storage full or blocked: keep it for this session only */
+        }
+        return next;
+      });
+    } catch {
+      setNotice("Could not transcribe this voice note.");
+    } finally {
+      setTranscribing((t) => {
+        const next = { ...t };
+        delete next[id];
+        return next;
+      });
+    }
+  };
+
   // Menu actions for one message.
   const menuItems = (m: ChatMessage) => {
     const mine = m.sender_id === user.id;
@@ -1104,7 +1143,16 @@ export default function ChatWindow({
       danger = false
     ) => ({ key: label, label, icon, soon: false, danger, run });
 
+    const voice = m.attachments?.find((a) => a.kind === "audio" && a.url);
     const common = [
+      ...(voice && !m.unsent_at
+        ? [
+            item("Transcribe", <FileText key="tr" size={16} />, () => {
+              closeMenu();
+              void transcribeVoice(m, voice.url);
+            }),
+          ]
+        : []),
       item("Reply", <Reply key="r" size={16} />, () => {
         closeMenu();
         setReplyTo(m);
@@ -1554,6 +1602,17 @@ export default function ChatWindow({
                     {!m.unsent_at && m.attachments && m.attachments.length > 0 && (
                       <AttachmentList items={m.attachments} mine={mine} />
                     )}
+                    {!m.unsent_at &&
+                      m.attachments?.some((a) => a.kind === "audio") &&
+                      (transcribing[dbId(m)] || transcripts[dbId(m)]) && (
+                        <div
+                          className={`mb-1 rounded-xl px-2.5 py-1.5 text-[13px] italic ${
+                            mine ? "bg-white/15" : "bg-black/5 dark:bg-white/10"
+                          }`}
+                        >
+                          {transcribing[dbId(m)] ? "Transcribing…" : transcripts[dbId(m)]}
+                        </div>
+                      )}
                     {m.unsent_at ? (
                       <span className="italic opacity-70">{UNSENT_TEXT}</span>
                     ) : m.poll ? (

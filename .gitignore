@@ -8,3 +8,8 @@ dist
 .vercel
 *.tsbuildinfo
 .DS_Store
+
+# Bundled offline speech model and ONNX runtime (fetched at build by scripts/fetch-moonshine.mjs)
+public/models/
+public/ort/
+.tmp-moonshine/
