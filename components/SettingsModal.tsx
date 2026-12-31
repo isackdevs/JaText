@@ -213,14 +213,15 @@ export default function SettingsModal({
 
   const body = (
     <>
-      <div className={variant === "modal" ? "max-h-[70vh] overscroll-contain overflow-y-auto" : "pb-10"}>
+      <div className={variant === "modal" ? "max-h-[70vh] overscroll-contain overflow-y-auto" : "grid items-start gap-x-12 md:grid-cols-2"}>
+        <div className="min-w-0">
         {/* Banner + avatar */}
         <div className="relative">
           <button
             onClick={() => bannerFileRef.current?.click()}
             disabled={uploading !== null}
             title="Change banner"
-            className="group relative block h-24 w-full overflow-hidden bg-gradient-to-br from-[#1A88FF] to-[#0055CC]"
+            className={`group relative block ${variant === "page" ? "h-44" : "h-24"} w-full overflow-hidden bg-gradient-to-br from-[#1A88FF] to-[#0055CC]`}
           >
             {user.banner_url && (
               // eslint-disable-next-line @next/next/no-img-element
@@ -401,7 +402,9 @@ export default function SettingsModal({
             {themeBtn("auto", "Auto")}
           </div>
         </div>
+        </div>
 
+        <div className="min-w-0">
         {starredCount > 0 && (
           <div className="px-5 pb-1 pt-4">
             <button
@@ -444,6 +447,7 @@ export default function SettingsModal({
             {signingOut ? "Signing out..." : "Sign out"}
           </button>
         </div>
+        </div>
       </div>
       {showStarred && (
         <StarredModal
@@ -471,7 +475,7 @@ export default function SettingsModal({
   if (variant === "page") {
     return (
       <div className="flex h-full min-h-0 w-full animate-[jatext-fade-in_0.2s_ease-out] flex-col">
-        <div className="flex items-center justify-between px-6 pb-2 pt-6">
+        <div className="mx-auto flex w-full max-w-[1040px] items-center justify-between px-8 pb-2 pt-7">
           <h2 className="text-[22px] font-semibold tracking-tight text-[#1D1D1F] dark:text-white">Settings</h2>
           <button
             onClick={onClose}
@@ -481,8 +485,8 @@ export default function SettingsModal({
             <X size={17} />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6">
-          <div className="mx-auto w-full max-w-[420px]">{body}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="mx-auto w-full max-w-[1040px] px-8">{body}</div>
         </div>
       </div>
     );
