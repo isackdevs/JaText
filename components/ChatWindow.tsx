@@ -34,7 +34,7 @@ import { createClient } from "@/utils/supabase/client";
 import ChatThemeModal from "@/components/ChatThemeModal";
 import { isChatThemeKey, themeBackground, useIsWide, type ChatThemeKey, type ThemePick } from "@/utils/chatThemes";
 import Avatar from "@/components/Avatar";
-import PeopleModal from "@/components/PeopleModal";
+import { PlusMenu, ScheduleModal, ScheduledList, type PlusChoice } from "@/components/Scheduling";
 import { getDraft, setDraft } from "@/components/drafts";
 import ProfileModal from "@/components/ProfileModal";
 import ReportUserModal from "@/components/ReportUserModal";
@@ -124,7 +124,8 @@ export default function ChatWindow({
     setDraft(conversation.id, text);
   }, [text, conversation.id]);
   const [otherTyping, setOtherTyping] = useState(false);
-  const [showPeople, setShowPeople] = useState(false);
+  const [showSchedule, setShowSchedule] = useState(false);
+  const [scheduleRefresh, setScheduleRefresh] = useState(0);
   const [showProfile, setShowProfile] = useState(false);
   const [closing, setClosing] = useState(false);
 
@@ -1477,6 +1478,7 @@ export default function ChatWindow({
           }}
           className="absolute inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-20 flex flex-col items-center gap-2 px-3"
         >
+          <ScheduledList conversationId={conversation.id} meId={user.id} refreshKey={scheduleRefresh} />
           {(sanctionActive || notice) && (
             <div className="flex w-full max-w-xl animate-[jatext-pop-in_0.18s_ease-out] items-center justify-center rounded-2xl border border-white/60 bg-white/85 px-4 py-2 text-center text-[13px] text-[#1D1D1F] shadow-[0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1a1d22]/90 dark:text-white">
               {sanctionActive
@@ -1506,14 +1508,12 @@ export default function ChatWindow({
             </div>
           )}
           <div className="flex w-full max-w-xl transform-gpu items-end gap-2 rounded-full border border-white/60 bg-white/75 py-2 pl-2 pr-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_8px_32px_rgba(0,0,0,0.06)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1a1d22]/85 dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_32px_rgba(0,0,0,0.5)]">
-            <button
-              type="button"
-              onClick={() => setShowPeople(true)}
-              title="Add friends"
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/5 text-black/55 transition-transform duration-150 hover:scale-105 active:scale-90 dark:bg-white/10 dark:text-white/60"
-            >
-              <PlusIcon />
-            </button>
+            <PlusMenu
+              onPick={(choice: PlusChoice) => {
+                if (choice === "schedule") setShowSchedule(true);
+                else setNotice(choice === "poll" ? "Polls are coming soon." : "Attachments are coming soon.");
+              }}
+            />
             <textarea
               ref={taRef}
               rows={1}
@@ -1741,11 +1741,14 @@ export default function ChatWindow({
         </Sheet>
       )}
 
-      {showPeople && (
-        <PeopleModal
-          myId={user.id}
-          onClose={() => setShowPeople(false)}
-          onOpenChat={onOpenChat}
+      {showSchedule && (
+        <ScheduleModal
+          conversationId={conversation.id}
+          onClose={() => setShowSchedule(false)}
+          onScheduled={() => {
+            setNotice("Message scheduled.");
+            setScheduleRefresh((n) => n + 1);
+          }}
         />
       )}
 
@@ -1998,19 +2001,3 @@ function UndoToast({ label, onUndo }: { label: string; onUndo: () => void }) {
   );
 }
 
-function PlusIcon() {
-  return (
-    <svg
-      width="18"
-      height="18"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      aria-hidden="true"
-    >
-      <path d="M12 5v14M5 12h14" />
-    </svg>
-  );
-}
