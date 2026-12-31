@@ -213,7 +213,7 @@ export default function SettingsModal({
 
   const body = (
     <>
-      <div className={variant === "modal" ? "max-h-[70vh] overscroll-contain overflow-y-auto" : "grid items-start gap-x-12 md:grid-cols-2"}>
+      <div className={variant === "modal" ? "max-h-[70vh] overscroll-contain overflow-y-auto" : "grid items-start gap-x-24 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]"}>
         <div className="min-w-0">
         {/* Banner + avatar */}
         <div className="relative">
@@ -475,7 +475,7 @@ export default function SettingsModal({
   if (variant === "page") {
     return (
       <div className="flex h-full min-h-0 w-full animate-[jatext-fade-in_0.2s_ease-out] flex-col">
-        <div className="mx-auto flex w-full max-w-[1040px] items-center justify-between px-8 pb-2 pt-7">
+        <div className="flex w-full items-center justify-between px-12 pb-2 pt-8">
           <h2 className="text-[22px] font-semibold tracking-tight text-[#1D1D1F] dark:text-white">Settings</h2>
           <button
             onClick={onClose}
@@ -486,7 +486,7 @@ export default function SettingsModal({
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <div className="mx-auto w-full max-w-[1040px] px-8">{body}</div>
+          <div className="w-full px-12 pb-12">{body}</div>
         </div>
       </div>
     );

@@ -862,7 +862,7 @@ fun SettingsPanel(
 
 /** Starred messages, newest star first. Tapping one opens its chat at that message. */
 @Composable
-private fun StarredDialog(
+internal fun StarredDialog(
     vm: AppViewModel,
     dark: Boolean,
     onClose: () -> Unit,
