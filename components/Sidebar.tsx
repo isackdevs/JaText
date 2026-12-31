@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { DRAFT_EVENT, getDraft } from "@/components/drafts";
 import {
   Image as ImageIcon,
   MessageSquareText,
@@ -38,6 +39,13 @@ export default function Sidebar({
   onOpenSettings: () => void;
 }) {
   const supabase = useMemo(() => createClient(), []);
+  // Re-render when a draft changes, so the list shows the latest "Draft: ..." line.
+  const [, setDraftTick] = useState(0);
+  useEffect(() => {
+    const bump = () => setDraftTick((n) => n + 1);
+    window.addEventListener(DRAFT_EVENT, bump);
+    return () => window.removeEventListener(DRAFT_EVENT, bump);
+  }, []);
   const [query, setQuery] = useState("");
   const [showPeople, setShowPeople] = useState(false);
   const inboxUnread = useInboxUnread(user.id);
@@ -146,7 +154,18 @@ export default function Sidebar({
                     active ? "text-white/85" : "text-black/45 dark:text-white/45"
                   }`}
                 >
-                  {c.lastMessage ? c.lastMessage.content : "No messages yet"}
+                  {(() => {
+                    const draft = getDraft(c.id);
+                    if (draft) {
+                      return (
+                        <>
+                          <span className="font-medium text-red-500">Draft: </span>
+                          {draft}
+                        </>
+                      );
+                    }
+                    return c.lastMessage ? c.lastMessage.content : "No messages yet";
+                  })()}
                 </div>
               </div>
               <div
