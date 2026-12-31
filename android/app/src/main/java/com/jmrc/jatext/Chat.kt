@@ -458,6 +458,15 @@ fun ChatScreen(
             for (row in rows) {
                 if (row.id !in hiddenIds) applyIncoming(bubbles, row)
             }
+            // Poll votes refresh on this same pass, so no extra realtime channel is needed.
+            val pollIds = bubbles.filter { it.poll != null && !it.unsent && it.serverId != null }.mapNotNull { it.serverId }
+            if (pollIds.isNotEmpty()) {
+                val votes = runCatching { Repo.pollVotes(pollIds) }.getOrNull()
+                if (votes != null) for (id in pollIds) {
+                    val fresh = votes.filter { it.message_id == id }
+                    if (fresh != pollVotes[id]) pollVotes[id] = fresh
+                }
+            }
         }
     }
 
@@ -472,9 +481,6 @@ fun ChatScreen(
         }
         val deletes = ch.postgresChangeFlow<PostgresAction.Delete>(schema = "public") {
             table = "messages"
-        }
-        val pollIns = ch.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
-            table = "poll_votes"
         }
         val typing = ch.broadcastFlow<JsonObject>(event = "typing")
         val marks = ch.postgresChangeFlow<PostgresAction.Update>(schema = "public") {
@@ -502,14 +508,6 @@ fun ChatScreen(
                         attachments = m.attachments ?: bubbles[i].attachments,
                     )
                 }
-            }
-        }
-        launch {
-            pollIns.collect { action ->
-                val v = action.decodeRecord<PollVoteRow>()
-                // Only polls already on screen; a new poll loads its votes with the key above.
-                val cur = pollVotes[v.message_id] ?: return@collect
-                if (cur.none { it.user_id == v.user_id }) pollVotes[v.message_id] = cur + v
             }
         }
         launch {

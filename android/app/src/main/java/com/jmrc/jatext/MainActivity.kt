@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 
@@ -32,6 +34,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Push.createChannel(this)
         Drafts.init(this)
+        CrashReport.install(this)
         // Dark status and nav bars that match the canvas, with the clock visible.
         val systemDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         val dark = vm.isDark(systemDark)
@@ -44,6 +47,8 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val dark2 = vm.isDark(isSystemInDarkTheme())
+            // A crash from the last run, shown once with its error text.
+            val pendingCrash = remember { mutableStateOf(CrashReport.take(this@MainActivity)) }
             JaTextTheme(dark = dark2) {
                 Box(Modifier.fillMaxSize().background(canvasBrush(dark2))) {
                     when (vm.auth) {
@@ -55,6 +60,9 @@ class MainActivity : ComponentActivity() {
                     }
                     vm.updater.update?.takeIf { !vm.updater.dismissed }?.let { info ->
                         UpdateDialog(info, vm.updater, dark2) { vm.updater.dismissed = true }
+                    }
+                    pendingCrash.value?.let { text ->
+                        CrashDialog(text, dark2) { pendingCrash.value = null }
                     }
                 }
             }
