@@ -35,6 +35,7 @@ import ChatThemeModal from "@/components/ChatThemeModal";
 import { isChatThemeKey, themeBackground, useIsWide, type ChatThemeKey, type ThemePick } from "@/utils/chatThemes";
 import Avatar from "@/components/Avatar";
 import PeopleModal from "@/components/PeopleModal";
+import { getDraft, setDraft } from "@/components/drafts";
 import ProfileModal from "@/components/ProfileModal";
 import ReportUserModal from "@/components/ReportUserModal";
 import {
@@ -117,7 +118,11 @@ export default function ChatWindow({
   const supabase = useMemo(() => createClient(), []);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [text, setText] = useState("");
+  // The unsent text is kept per conversation, so leaving and coming back keeps it.
+  const [text, setText] = useState(() => getDraft(conversation.id));
+  useEffect(() => {
+    setDraft(conversation.id, text);
+  }, [text, conversation.id]);
   const [otherTyping, setOtherTyping] = useState(false);
   const [showPeople, setShowPeople] = useState(false);
   const [showProfile, setShowProfile] = useState(false);

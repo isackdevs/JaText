@@ -58,6 +58,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
@@ -380,12 +383,25 @@ fun ConversationRow(conv: ConvUi, selected: Boolean, onClick: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(name, color = textColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            Text(
-                conv.last?.content ?: "No messages yet",
-                color = subColor,
-                fontSize = 13.sp,
-                maxLines = 1,
-            )
+            val draft = Drafts.get(conv.id)
+            if (draft.isNotBlank()) {
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(color = Color(0xFFFF453A), fontWeight = FontWeight.SemiBold)) { append("Draft: ") }
+                        append(draft)
+                    },
+                    color = subColor,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                )
+            } else {
+                Text(
+                    conv.last?.content ?: "No messages yet",
+                    color = subColor,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                )
+            }
         }
         Spacer(Modifier.width(8.dp))
         Text(

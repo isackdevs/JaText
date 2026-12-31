@@ -253,7 +253,9 @@ fun ChatScreen(
     val bubbles = remember(conv.id) { mutableStateListOf<Bubble>() }
     val hiddenIds = remember(conv.id) { mutableStateListOf<String>() }
     var loaded by remember(conv.id) { mutableStateOf(false) }
-    var text by remember(conv.id) { mutableStateOf("") }
+    var text by remember(conv.id) { mutableStateOf(Drafts.get(conv.id)) }
+    // Keep the unsent text as a draft for this conversation, and clear it when sent.
+    LaunchedEffect(conv.id, text) { Drafts.set(conv.id, text) }
     var otherTyping by remember(conv.id) { mutableStateOf(false) }
     var channelRef by remember(conv.id) { mutableStateOf<RealtimeChannel?>(null) }
     var lastTypingSent by remember(conv.id) { mutableLongStateOf(0L) }

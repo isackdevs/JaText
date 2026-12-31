@@ -25,6 +25,7 @@ import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.currentPresences
 import io.github.jan.supabase.realtime.realtime
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,13 +33,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.put
-
-/** What each person's presence payload carries. */
-@Serializable
-private data class PresenceUser(val user_id: String)
 
 /** Who is online right now. Compose reads this, so avatars update when it changes. */
 object OnlineState {
@@ -71,9 +70,23 @@ object PresenceControl {
         }
         try {
             coroutineScope {
+                // Reads who is online. Each entry is read on its own, so one odd entry is skipped
+                // instead of failing the whole read. A failed read keeps the last known set.
+                fun refresh() {
+                    runCatching {
+                        OnlineState.ids = ch.currentPresences<JsonObject>()
+                            .mapNotNull { (it["user_id"] as? JsonPrimitive)?.contentOrNull }
+                            .toSet()
+                    }
+                }
                 launch {
-                    ch.presenceChangeFlow().collect {
-                        OnlineState.ids = ch.currentPresences<PresenceUser>().map { it.user_id }.toSet()
+                    runCatching { ch.presenceChangeFlow().collect { refresh() } }
+                }
+                // Re-read on a timer as well, so the set never stays stale after a missed event.
+                launch {
+                    while (true) {
+                        delay(15_000)
+                        refresh()
                     }
                 }
                 // Track when the socket is subscribed and I am in the foreground. Subscribing again
@@ -93,6 +106,7 @@ object PresenceControl {
                                         },
                                     )
                                 }
+                                refresh()
                             } else {
                                 runCatching { ch.untrack() }
                             }
