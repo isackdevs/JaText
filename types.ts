@@ -1,3 +1,5 @@
+import type { Attachment } from "@/components/attachments";
+
 export interface Profile {
   id: string;
   full_name: string | null;
@@ -51,6 +53,8 @@ export interface ChatMessage {
   unsent_at?: string | null;
   /** Forwarded copies show a "Forwarded" label. */
   is_forwarded?: boolean;
+  /** Pictures, files and voice notes sent with the message. */
+  attachments?: Attachment[] | null;
   pending?: boolean;
   failed?: boolean;
 }
