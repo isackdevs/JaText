@@ -4,6 +4,14 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.material.icons.filled.Mic
+import kotlinx.coroutines.Dispatchers
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.core.content.ContextCompat
+import android.content.pm.PackageManager
+import android.Manifest
+import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -170,6 +178,8 @@ data class Bubble(
     val unsent: Boolean = false,
     /** Forwarded copies show a "Forwarded" label above the text. */
     val forwarded: Boolean = false,
+    /** Pictures, files and voice notes on this message. */
+    val attachments: List<AttachmentRow> = emptyList(),
 )
 
 private fun bubbleOf(m: MessageRow): Bubble {
@@ -183,6 +193,7 @@ private fun bubbleOf(m: MessageRow): Bubble {
         replyTo = m.reply_to,
         unsent = gone,
         forwarded = m.is_forwarded,
+        attachments = m.attachments ?: emptyList(),
     )
 }
 
@@ -266,6 +277,11 @@ fun ChatScreen(
     var plusOpen by remember(conv.id) { mutableStateOf(false) }
     var scheduleOpen by remember(conv.id) { mutableStateOf(false) }
     var scheduleRefresh by remember(conv.id) { mutableIntStateOf(0) }
+    // Files picked for the next message, and the voice-note recorder.
+    var picked by remember(conv.id) { mutableStateOf<List<PickedFile>>(emptyList()) }
+    var recording by remember(conv.id) { mutableStateOf(false) }
+    var recTick by remember(conv.id) { mutableLongStateOf(0L) }
+    val voice = remember(conv.id) { VoiceRecorder(context) }
 
     // Chat header menu, search, report, block, and the two wipe confirmations.
     var actionsOpen by remember(conv.id) { mutableStateOf(false) }
@@ -473,6 +489,7 @@ fun ChatScreen(
                         content = if (gone) "" else m.content,
                         unsent = gone,
                         forwarded = m.is_forwarded,
+                        attachments = m.attachments ?: bubbles[i].attachments,
                     )
                 }
             }
@@ -560,6 +577,106 @@ fun ChatScreen(
             }
         }
         vm.reload()
+    }
+
+    // Pictures and files: one message holding the text and the files.
+    fun sendAttached(caption: String, parts: List<Outgoing>) {
+        if (sanctionActive || blockedByMe) return
+        val key = UUID.randomUUID().toString()
+        val parent = replyTo?.serverId
+        bubbles.add(
+            Bubble(
+                key,
+                null,
+                me.id,
+                caption,
+                java.time.OffsetDateTime.now().toString(),
+                replyTo = parent,
+                pending = true,
+                attachments = parts.map { AttachmentRow(it.kind, it.localUri, it.name, it.mime, it.size, it.duration) },
+            )
+        )
+        scope.launch {
+            try {
+                val uploaded = parts.map { p ->
+                    withContext(Dispatchers.IO) { uploadAttachment(me.id, p.read(), p.name, p.mime, p.kind, p.duration) }
+                }
+                val row = sendAttachedMessage(conv.id, me.id, caption, parent, uploaded)
+                val i = bubbles.indexOfFirst { it.key == key }
+                if (i >= 0 && bubbles[i].serverId == null) {
+                    bubbles[i] = bubbles[i].copy(serverId = row.id, createdAt = row.created_at, pending = false, attachments = uploaded)
+                }
+            } catch (e: Exception) {
+                val i = bubbles.indexOfFirst { it.key == key }
+                if (i >= 0) bubbles[i] = bubbles[i].copy(pending = false, failed = true)
+            }
+        }
+        vm.reload()
+    }
+
+    /** The send button and Enter: files go as one message, otherwise plain text. */
+    fun sendComposer() {
+        if (picked.isNotEmpty()) {
+            val caption = text.trim()
+            val batch = picked
+            picked = emptyList()
+            text = ""
+            sendAttached(
+                caption,
+                batch.map { p ->
+                    Outgoing(p.kind, p.name, p.mime, p.size, p.uri.toString(), null) {
+                        context.contentResolver.openInputStream(p.uri)?.use { it.readBytes() } ?: ByteArray(0)
+                    }
+                },
+            )
+            replyTo = null
+        } else {
+            send(text, null, replyTo?.serverId)
+        }
+    }
+
+    fun startVoice() {
+        if (recording) return
+        if (voice.start()) {
+            recording = true
+        } else {
+            Toast.makeText(context, "Could not start recording.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun finishVoice(sendIt: Boolean) {
+        val duration = (System.currentTimeMillis() - voice.startedAtMs()) / 1000.0
+        val f = voice.stop()
+        recording = false
+        if (!sendIt || f == null) {
+            voice.discard(f)
+            return
+        }
+        sendAttached(
+            "",
+            listOf(
+                Outgoing("audio", "voice-note.m4a", "audio/mp4", f.length(), Uri.fromFile(f).toString(), duration) { f.readBytes() },
+            ),
+        )
+    }
+
+    val micPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startVoice()
+        else Toast.makeText(context, "Allow microphone access to record a voice note.", Toast.LENGTH_SHORT).show()
+    }
+    val attachPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        if (uris.isNotEmpty()) {
+            val all = picked + uris.map { pickedFrom(context, it) }
+            val err = attachLimitError(all)
+            if (err != null) Toast.makeText(context, err, Toast.LENGTH_SHORT).show() else picked = all
+        }
+    }
+    // Redraw the recording timer while recording.
+    LaunchedEffect(recording) {
+        while (recording) {
+            delay(250)
+            recTick = System.currentTimeMillis()
+        }
     }
 
     // A pending "for me" unsend hides its bubbles; "for everyone" shows the notice instead.
@@ -908,6 +1025,10 @@ fun ChatScreen(
                                 Box(bubbleModifier) {
                                     Column {
                                         val meta = if (mine) Color.White.copy(alpha = 0.78f) else muted
+                                        if (!b.unsent && b.attachments.isNotEmpty()) {
+                                            AttachmentBlock(items = b.attachments, mine = mine)
+                                            Spacer(Modifier.height(6.dp))
+                                        }
                                         if (b.forwarded && !b.unsent) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 Icon(Icons.Filled.Forward, contentDescription = null, tint = meta, modifier = Modifier.size(11.dp))
@@ -1182,6 +1303,7 @@ fun ChatScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            PickedTrayAnimated(items = picked, dark = dark) { id -> picked = picked.filterNot { it.id == id } }
             ScheduledRows(conversationId = conv.id, meId = me.id, refresh = scheduleRefresh, dark = dark)
             val p = pending
             AnimatedVisibility(
@@ -1330,10 +1452,19 @@ fun ChatScreen(
                     }
                     Spacer(Modifier.width(8.dp))
                     Box(Modifier.weight(1f).padding(vertical = 8.dp, horizontal = 4.dp)) {
-                        if (text.isEmpty()) {
+                        if (recording) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFFF3B30)))
+                                Spacer(Modifier.width(8.dp))
+                                Text(mmss((recTick - voice.startedAtMs()) / 1000.0), fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Recording…", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                            }
+                        }
+                        if (text.isEmpty() && !recording) {
                             Text("Message", fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f))
                         }
-                        BasicTextField(
+                        if (!recording) BasicTextField(
                             value = text,
                             onValueChange = { v ->
                                 text = v
@@ -1357,25 +1488,51 @@ fun ChatScreen(
                             cursorBrush = SolidColor(Blue),
                             maxLines = 5,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(onSend = { send(text, null, replyTo?.serverId) }),
+                            keyboardActions = KeyboardActions(onSend = { sendComposer() }),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
                     Spacer(Modifier.width(8.dp))
-                    if (text.isNotBlank()) {
+                    if (recording) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier.size(36.dp).clip(CircleShape).background(fieldFill).clickable { finishVoice(false) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Cancel voice note", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                Modifier.size(36.dp).clip(CircleShape).background(BlueBrush).clickable { finishVoice(true) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(Icons.Filled.ArrowUpward, contentDescription = "Send voice note", tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    } else if (text.isNotBlank() || picked.isNotEmpty()) {
                         Box(
                             Modifier
                                 .size(36.dp)
                                 .clip(CircleShape)
                                 .background(BlueBrush)
-                                .clickable { send(text, null, replyTo?.serverId) },
+                                .clickable { sendComposer() },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(Icons.Filled.ArrowUpward, contentDescription = "Send", tint = Color.White, modifier = Modifier.size(18.dp))
                         }
                     } else {
-                        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.GraphicEq, contentDescription = "Voice messages coming soon", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), modifier = Modifier.size(19.dp))
+                        Box(
+                            Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                                        PackageManager.PERMISSION_GRANTED
+                                    if (granted) startVoice() else micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Filled.Mic, contentDescription = "Voice note", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -1394,7 +1551,7 @@ fun ChatScreen(
                 plusOpen = false
                 when (choice) {
                     PlusChoice.Schedule -> scheduleOpen = true
-                    PlusChoice.Attachments -> Toast.makeText(context, "Attachments are coming soon.", Toast.LENGTH_SHORT).show()
+                    PlusChoice.Attachments -> attachPicker.launch("*/*")
                     PlusChoice.Poll -> Toast.makeText(context, "Polls are coming soon.", Toast.LENGTH_SHORT).show()
                 }
             },
