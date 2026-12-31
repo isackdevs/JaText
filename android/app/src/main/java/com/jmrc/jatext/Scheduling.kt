@@ -415,10 +415,13 @@ fun PlusMenuOverlay(
     }
 
     // The card, sitting just above the input pill on the left.
+    // The input bar's height is measured after the first frame, so the offset can be briefly
+    // negative (0 minus 2dp). Compose rejects negative padding, so clamp it.
+    val safeBottom = bottomOffset.coerceAtLeast(0.dp)
     Box(
         Modifier
             .fillMaxSize()
-            .padding(start = 20.dp, bottom = bottomOffset),
+            .padding(start = 20.dp, bottom = safeBottom),
         contentAlignment = Alignment.BottomStart,
     ) {
         AnimatedVisibility(
