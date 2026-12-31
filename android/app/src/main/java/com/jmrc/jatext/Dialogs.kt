@@ -1,5 +1,6 @@
 package com.jmrc.jatext
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import android.view.WindowManager
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.IconButton
@@ -130,7 +131,12 @@ fun GlassDialog(
             Modifier
                 .fillMaxSize()
                 .padding(16.dp)
-                .clickable(onClick = close),
+                // No ripple: a tap outside closes the popup quietly, like a normal dismiss.
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = close,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             AnimatedVisibility(
