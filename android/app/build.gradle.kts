@@ -78,6 +78,8 @@ dependencies {
     // ComponentActivity.registerForActivityResult (notification prompt) needs fragment >= 1.3.0; lint enforces it.
     implementation("androidx.fragment:fragment:1.8.5")
     implementation("io.coil-kt:coil-compose:2.7.0")
+    // On-device voice-note transcription (Moonshine via ONNX Runtime). The model is bundled by scripts/fetch-moonshine.mjs --android.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
 
     implementation(platform("io.github.jan-tennert.supabase:bom:3.9.0"))
     implementation("io.github.jan-tennert.supabase:auth-kt")

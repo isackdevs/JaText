@@ -283,6 +283,9 @@ fun ChatScreen(
     var pollOpen by remember(conv.id) { mutableStateOf(false) }
     // Votes for the polls in this chat, by message id. Loaded, then kept live over realtime.
     val pollVotes = remember(conv.id) { mutableStateMapOf<String, List<PollVoteRow>>() }
+    // Voice-note transcripts kept on this device, and the notes being transcribed now.
+    val transcripts = remember(conv.id) { mutableStateMapOf<String, String>().apply { putAll(Transcripts.load(context)) } }
+    val transcribing = remember(conv.id) { mutableStateListOf<String>() }
     var scheduleRefresh by remember(conv.id) { mutableIntStateOf(0) }
     // Files picked for the next message, and the voice-note recorder.
     var picked by remember(conv.id) { mutableStateOf<List<PickedFile>>(emptyList()) }
@@ -846,10 +849,36 @@ fun ChatScreen(
     var composerPx by remember { mutableIntStateOf(0) }
     val bottomPad = with(LocalDensity.current) { composerPx.toDp() } + 16.dp
 
+    fun transcribeVoice(b: Bubble, url: String) {
+        val id = idOf(b)
+        if (id in transcribing) return
+        transcribing.add(id)
+        scope.launch {
+            try {
+                val text = VoiceTranscriber.transcribe(context, url)
+                transcripts[id] = text
+                Transcripts.save(context, id, text)
+            } catch (e: Exception) {
+                Toast.makeText(context, "Could not transcribe this voice note.", Toast.LENGTH_SHORT).show()
+            } finally {
+                transcribing.remove(id)
+            }
+        }
+    }
+
     fun menuItemsFor(b: Bubble): List<MenuItem> {
         val id = idOf(b)
         val mine = b.senderId == me.id
-        val common = listOf(
+        val voice = b.attachments.firstOrNull { it.kind == "audio" && it.url.isNotEmpty() }
+        val transcribeItems = if (voice != null && !b.unsent) {
+            listOf(MenuItem("Transcribe", Icons.Filled.GraphicEq, false, false) {
+                dismissMenu()
+                transcribeVoice(b, voice.url)
+            })
+        } else {
+            emptyList<MenuItem>()
+        }
+        val common = transcribeItems + listOf(
             MenuItem("Reply", Icons.Filled.Reply, false, false) {
                 dismissMenu()
                 replyTo = b
@@ -1070,6 +1099,24 @@ fun ChatScreen(
                                         if (!b.unsent && b.attachments.isNotEmpty()) {
                                             AttachmentBlock(items = b.attachments, mine = mine)
                                             Spacer(Modifier.height(6.dp))
+                                            if (b.attachments.any { it.kind == "audio" }) {
+                                                val tid = idOf(b)
+                                                val busy = tid in transcribing
+                                                val shown = transcripts[tid]
+                                                AnimatedVisibility(
+                                                    visible = busy || shown != null,
+                                                    enter = fadeIn(tween(160)) + expandVertically(tween(160)),
+                                                    exit = fadeOut(tween(120)) + shrinkVertically(tween(120)),
+                                                ) {
+                                                    Text(
+                                                        text = if (busy) "Transcribing…" else shown.orEmpty(),
+                                                        fontSize = 13.sp,
+                                                        fontStyle = FontStyle.Italic,
+                                                        color = meta,
+                                                        modifier = Modifier.padding(bottom = 6.dp),
+                                                    )
+                                                }
+                                            }
                                         }
                                         if (b.forwarded && !b.unsent) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
