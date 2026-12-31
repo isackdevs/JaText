@@ -1,0 +1,12 @@
+This directory contains code adapted from AndroidLiquidGlass by Kyant0
+(https://github.com/Kyant0/AndroidLiquidGlass), licensed under the
+Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+
+Copyright 2025 Kyant
+
+The Liquid Glass bottom navigation bar and its backdrop, effect, highlight,
+and shadow helpers were taken from the JaText reference project
+(https://github.com/imzachie/JaText), which adapts that library. Each file
+keeps its original "Adapted from" header.
+
+Components/LiquidComponents.kt is not included because the bar does not use it.

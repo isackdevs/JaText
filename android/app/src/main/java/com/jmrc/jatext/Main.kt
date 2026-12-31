@@ -1,11 +1,15 @@
 package com.jmrc.jatext
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -18,6 +22,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateBottomPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -53,13 +61,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
 @Composable
 fun MainScreen(vm: AppViewModel, dark: Boolean) {
     val me = vm.me ?: return
     var showPeople by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    // Phone bottom bar: which tab shows, and the layer behind the glass bar.
+    var phoneTab by remember { mutableStateOf(PhoneTab.Chats) }
+    val tabBackdrop = rememberLayerBackdrop()
 
     LaunchedEffect(me.id) {
         vm.refreshRequestCount()
@@ -76,6 +90,8 @@ fun MainScreen(vm: AppViewModel, dark: Boolean) {
 
         // Phone: system back returns from a chat to the list.
         BackHandler(enabled = !wide && active != null) { vm.activeId = null }
+        // Phone: back from another tab returns to Chats first.
+        BackHandler(enabled = !wide && active == null && phoneTab != PhoneTab.Chats) { phoneTab = PhoneTab.Chats }
 
         if (wide) {
             Row(Modifier.fillMaxSize()) {
@@ -106,14 +122,56 @@ fun MainScreen(vm: AppViewModel, dark: Boolean) {
                 }
             }
         } else {
-            Sidebar(
-                vm = vm,
-                me = me,
-                dark = dark,
-                modifier = Modifier.fillMaxSize(),
-                onPeople = { showPeople = true },
-                onSettings = { showSettings = true },
-            )
+            // Phone tabs: Chats is the list, You is Settings in the page, the rest are placeholders.
+            Box(Modifier.fillMaxSize().layerBackdrop(tabBackdrop)) {
+                AnimatedContent(
+                    targetState = phoneTab,
+                    modifier = Modifier.fillMaxSize(),
+                    transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
+                    label = "phone tab",
+                ) { tab ->
+                    when (tab) {
+                        PhoneTab.Chats -> Sidebar(
+                            vm = vm,
+                            me = me,
+                            dark = dark,
+                            modifier = Modifier.fillMaxSize(),
+                            onPeople = { showPeople = true },
+                            onSettings = { phoneTab = PhoneTab.You },
+                            showProfileRow = false,
+                            bottomInset = PHONE_NAV_INSET,
+                        )
+                        PhoneTab.You -> SettingsPanel(
+                            vm = vm,
+                            me = me,
+                            dark = dark,
+                            close = { phoneTab = PhoneTab.Chats },
+                            onOpenMessage = { convId, messageId ->
+                                phoneTab = PhoneTab.Chats
+                                vm.activeId = convId
+                                vm.jump = JumpTo(convId, messageId)
+                            },
+                            inPage = true,
+                        )
+                        else -> WipPage(dark = dark)
+                    }
+                }
+            }
+            // The bar hides while a chat is open, so the chat's own composer is never covered.
+            AnimatedVisibility(
+                visible = active == null,
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
+                exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 2 },
+            ) {
+                PhoneBottomNav(
+                    selected = phoneTab,
+                    onSelect = { phoneTab = it },
+                    backdrop = tabBackdrop,
+                    dark = dark,
+                    me = me,
+                )
+            }
             // Phone: the chat slides in from the right over the list and slides back out.
             AnimatedVisibility(
                 visible = active != null,
@@ -167,6 +225,8 @@ fun Sidebar(
     modifier: Modifier,
     onPeople: () -> Unit,
     onSettings: () -> Unit,
+    showProfileRow: Boolean = true,
+    bottomInset: Dp = 0.dp,
 ) {
     var query by remember { mutableStateOf("") }
     val q = query.trim().lowercase()
@@ -178,6 +238,8 @@ fun Sidebar(
     val panel = if (dark) Color(0xFF101216).copy(alpha = 0.75f) else Color.White.copy(alpha = 0.65f)
     val field = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f)
     val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+    // The gesture bar height, so the last row clears it when the floating bar is shown.
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
     Column(modifier.background(panel).statusBarsPadding()) {
         Row(
@@ -240,7 +302,12 @@ fun Sidebar(
 
         LazyColumn(
             Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(
+                start = 10.dp,
+                top = 8.dp,
+                end = 10.dp,
+                bottom = if (bottomInset > 0.dp) 8.dp + bottomInset + navBottom else 8.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             items(list, key = { it.id }) { conv ->
@@ -262,7 +329,7 @@ fun Sidebar(
             }
         }
 
-        Row(
+        if (showProfileRow) Row(
             Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()

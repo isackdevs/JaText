@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { Ban, Bell, Camera, ChevronRight, Flag, Image as ImageIcon, Inbox, LogOut, Megaphone, Star } from "lucide-react";
+import { Ban, Bell, Camera, ChevronRight, Flag, Image as ImageIcon, Inbox, LogOut, Megaphone, Star, X } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import Avatar from "@/components/Avatar";
 import GlassModal from "@/components/GlassModal";
@@ -24,12 +24,15 @@ export default function SettingsModal({
   onClose,
   onUpdated,
   onSignedOut,
+  variant = "modal",
 }: {
   user: UserInfo;
   conversations: Conversation[];
   onClose: () => void;
   onUpdated: (u: UserInfo) => void;
   onSignedOut: () => void;
+  /** "modal" opens as a popup; "page" fills the main pane (desktop Settings). */
+  variant?: "modal" | "page";
 }) {
   const supabase = useMemo(() => createClient(), []);
   const router = useRouter();
@@ -208,9 +211,9 @@ export default function SettingsModal({
     </button>
   );
 
-  return (
-    <GlassModal title="Settings" onClose={onClose} width={380}>
-      <div className="max-h-[70vh] overscroll-contain overflow-y-auto">
+  const body = (
+    <>
+      <div className={variant === "modal" ? "max-h-[70vh] overscroll-contain overflow-y-auto" : "pb-10"}>
         {/* Banner + avatar */}
         <div className="relative">
           <button
@@ -462,6 +465,32 @@ export default function SettingsModal({
       {showBlocked && <BlockedUsersModal onClose={() => setShowBlocked(false)} />}
       {showReports && isMod && <ReportsModal onClose={() => setShowReports(false)} />}
       {showAnnounce && isMod && <AnnouncementModal onClose={() => setShowAnnounce(false)} />}
+    </>
+  );
+
+  if (variant === "page") {
+    return (
+      <div className="flex h-full min-h-0 w-full animate-[jatext-fade-in_0.2s_ease-out] flex-col">
+        <div className="flex items-center justify-between px-6 pb-2 pt-6">
+          <h2 className="text-[22px] font-semibold tracking-tight text-[#1D1D1F] dark:text-white">Settings</h2>
+          <button
+            onClick={onClose}
+            title="Close"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-black/45 transition-all duration-150 hover:bg-black/5 active:scale-90 dark:text-white/50 dark:hover:bg-white/10"
+          >
+            <X size={17} />
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6">
+          <div className="mx-auto w-full max-w-[420px]">{body}</div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <GlassModal title="Settings" onClose={onClose} width={380}>
+      {body}
     </GlassModal>
   );
 }
