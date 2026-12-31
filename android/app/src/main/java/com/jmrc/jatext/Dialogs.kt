@@ -1,13 +1,10 @@
 package com.jmrc.jatext
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import android.view.WindowManager
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.IconButton
-import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.window.DialogWindowProvider
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -122,14 +119,20 @@ fun GlassDialog(
         }
     }
 
+    val scrim by animateFloatAsState(
+        targetValue = if (show) 1f else 0f,
+        animationSpec = tween(200),
+        label = "scrim",
+    )
+
     Dialog(
         onDismissRequest = close,
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = true, dismissOnClickOutside = true),
     ) {
-        NoDimDialogWindow()
         Box(
             Modifier
                 .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.25f * scrim))
                 .padding(16.dp)
                 // No ripple: a tap outside closes the popup quietly, like a normal dismiss.
                 .clickable(
@@ -156,18 +159,6 @@ fun GlassDialog(
                     content(close)
                 }
             }
-        }
-    }
-}
-
-/** Removes the dim the Dialog window puts behind a popup, so popups sit over the page with no grey layer. */
-@Composable
-internal fun NoDimDialogWindow() {
-    val view = LocalView.current
-    SideEffect {
-        (view.parent as? DialogWindowProvider)?.window?.let {
-            it.setDimAmount(0f)
-            it.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         }
     }
 }

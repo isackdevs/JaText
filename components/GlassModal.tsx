@@ -43,7 +43,7 @@ export default function GlassModal({
   return createPortal(
     <div
       onClick={close}
-      className={`fixed inset-0 z-[100] flex items-center justify-center bg-transparent px-4 transition-opacity duration-200 dark:bg-transparent ${
+      className={`fixed inset-0 z-[100] flex items-center justify-center bg-black/25 px-4 backdrop-blur-sm transition-opacity duration-200 dark:bg-black/55 ${
         closing ? "opacity-0" : "animate-[jatext-fade-in_0.2s_ease-out]"
       }`}
     >

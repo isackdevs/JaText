@@ -848,7 +848,6 @@ internal fun CustomStatusBubbleEditDialog(
     }
 
     Dialog(onDismissRequest = onDismiss) {
-        NoDimDialogWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
