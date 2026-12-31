@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -102,6 +103,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInWindow
@@ -260,6 +262,10 @@ fun ChatScreen(
     var channelRef by remember(conv.id) { mutableStateOf<RealtimeChannel?>(null) }
     var lastTypingSent by remember(conv.id) { mutableLongStateOf(0L) }
     var showProfile by remember { mutableStateOf(false) }
+    // + popup above the input bar, and the Schedule messages popup.
+    var plusOpen by remember(conv.id) { mutableStateOf(false) }
+    var scheduleOpen by remember(conv.id) { mutableStateOf(false) }
+    var scheduleRefresh by remember(conv.id) { mutableIntStateOf(0) }
 
     // Chat header menu, search, report, block, and the two wipe confirmations.
     var actionsOpen by remember(conv.id) { mutableStateOf(false) }
@@ -1176,6 +1182,7 @@ fun ChatScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            ScheduledRows(conversationId = conv.id, meId = me.id, refresh = scheduleRefresh, dark = dark)
             val p = pending
             AnimatedVisibility(
                 visible = p != null,
@@ -1301,15 +1308,25 @@ fun ChatScreen(
                         .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
+                    val plusTurn by animateFloatAsState(
+                        targetValue = if (plusOpen) 45f else 0f,
+                        animationSpec = tween(200),
+                        label = "plus-turn",
+                    )
                     Box(
                         Modifier
                             .size(36.dp)
                             .clip(CircleShape)
                             .background(fieldFill)
-                            .clickable(onClick = onPeople),
+                            .clickable { plusOpen = !plusOpen },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Filled.Add, contentDescription = "Add friends", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(20.dp))
+                        Icon(
+                            Icons.Filled.Add,
+                            contentDescription = "More",
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = plusTurn },
+                        )
                     }
                     Spacer(Modifier.width(8.dp))
                     Box(Modifier.weight(1f).padding(vertical = 8.dp, horizontal = 4.dp)) {
@@ -1365,6 +1382,34 @@ fun ChatScreen(
                 }
             }
             }
+        }
+
+        // + popup: Attachments, Poll, Schedule Message. Sits above the input pill.
+        PlusMenuOverlay(
+            open = plusOpen,
+            bottomOffset = with(LocalDensity.current) { composerPx.toDp() } - 2.dp,
+            dark = dark,
+            onDismiss = { plusOpen = false },
+            onPick = { choice ->
+                plusOpen = false
+                when (choice) {
+                    PlusChoice.Schedule -> scheduleOpen = true
+                    PlusChoice.Attachments -> Toast.makeText(context, "Attachments are coming soon.", Toast.LENGTH_SHORT).show()
+                    PlusChoice.Poll -> Toast.makeText(context, "Polls are coming soon.", Toast.LENGTH_SHORT).show()
+                }
+            },
+        )
+
+        if (scheduleOpen) {
+            ScheduleDialog(
+                conversationId = conv.id,
+                dark = dark,
+                onClose = { scheduleOpen = false },
+                onScheduled = {
+                    scheduleRefresh++
+                    Toast.makeText(context, "Message scheduled.", Toast.LENGTH_SHORT).show()
+                },
+            )
         }
 
         // Long-press menu, anchored to the message.
