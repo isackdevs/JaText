@@ -1322,3 +1322,105 @@ revoke all on function public.register_push_endpoint(text, text, text, text) fro
 grant execute on function public.register_push_endpoint(text, text, text, text) to authenticated;
 revoke all on function public.unregister_push_endpoint(text) from public, anon;
 grant execute on function public.unregister_push_endpoint(text) to authenticated;
+
+-- Scheduled messages --------------------------------------------------------
+-- A message the sender queues for a future time. pg_cron posts it into the chat
+-- every minute, so it sends even when every browser and phone is closed.
+-- Applied as migration "scheduled_messages".
+create extension if not exists pg_cron with schema pg_catalog;
+
+create table if not exists public.scheduled_messages (
+  id uuid primary key default gen_random_uuid(),
+  conversation_id uuid not null references public.conversations(id) on delete cascade,
+  sender_id uuid not null references auth.users(id) on delete cascade,
+  content text not null check (char_length(btrim(content)) between 1 and 4000),
+  send_at timestamptz not null,
+  status text not null default 'pending' check (status in ('pending', 'sent', 'cancelled')),
+  message_id uuid references public.messages(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists scheduled_messages_due_idx on public.scheduled_messages (send_at) where status = 'pending';
+create index if not exists scheduled_messages_conv_idx on public.scheduled_messages (conversation_id, sender_id) where status = 'pending';
+
+alter table public.scheduled_messages enable row level security;
+drop policy if exists scheduled_select_own on public.scheduled_messages;
+create policy scheduled_select_own on public.scheduled_messages for select using (auth.uid() = sender_id);
+
+create or replace function public.schedule_message(p_conv uuid, p_content text, p_send_at timestamptz)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  me uuid := auth.uid();
+  clean text := btrim(coalesce(p_content, ''));
+  new_id uuid;
+begin
+  if me is null then raise exception 'Sign in first.'; end if;
+  if not is_participant(p_conv) then raise exception 'You are not in this chat.'; end if;
+  if i_blocked_in(p_conv) then raise exception 'You cannot message this person.'; end if;
+  if char_length(clean) < 1 or char_length(clean) > 4000 then raise exception 'Message must be 1 to 4000 characters.'; end if;
+  if p_send_at < now() + interval '1 minute' then raise exception 'Pick a time at least a minute from now.'; end if;
+  if p_send_at > now() + interval '365 days' then raise exception 'Pick a time within a year.'; end if;
+  insert into public.scheduled_messages (conversation_id, sender_id, content, send_at)
+  values (p_conv, me, clean, p_send_at) returning id into new_id;
+  return new_id;
+end $$;
+
+create or replace function public.cancel_scheduled_message(p_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  update public.scheduled_messages set status = 'cancelled'
+  where id = p_id and sender_id = auth.uid() and status = 'pending';
+  if not found then raise exception 'That scheduled message was already sent or cancelled.'; end if;
+end $$;
+
+-- Posts every due message. A message is cancelled, not sent, when the sender has left
+-- the chat or a block exists between the sender and anyone else in it.
+create or replace function public.deliver_scheduled_messages()
+returns integer language plpgsql security definer set search_path = public as $$
+declare
+  r record;
+  new_msg uuid;
+  delivered integer := 0;
+begin
+  for r in
+    select * from public.scheduled_messages
+    where status = 'pending' and send_at <= now()
+    order by send_at
+    for update skip locked
+  loop
+    if not exists (
+         select 1 from public.conversation_participants p
+         where p.conversation_id = r.conversation_id and p.user_id = r.sender_id
+       )
+       or exists (
+         select 1 from public.conversation_participants p
+         join public.user_blocks b
+           on (b.blocker_id = r.sender_id and b.blocked_id = p.user_id)
+           or (b.blocker_id = p.user_id and b.blocked_id = r.sender_id)
+         where p.conversation_id = r.conversation_id and p.user_id <> r.sender_id
+       ) then
+      update public.scheduled_messages set status = 'cancelled' where id = r.id;
+    else
+      insert into public.messages (conversation_id, sender_id, content)
+      values (r.conversation_id, r.sender_id, r.content)
+      returning id into new_msg;
+      update public.scheduled_messages set status = 'sent', message_id = new_msg where id = r.id;
+      delivered := delivered + 1;
+    end if;
+  end loop;
+  return delivered;
+end $$;
+
+revoke all on function public.deliver_scheduled_messages() from public, anon, authenticated;
+revoke all on function public.schedule_message(uuid, text, timestamptz) from public, anon;
+grant execute on function public.schedule_message(uuid, text, timestamptz) to authenticated;
+revoke all on function public.cancel_scheduled_message(uuid) from public, anon;
+grant execute on function public.cancel_scheduled_message(uuid) to authenticated;
+
+do $$
+begin
+  if exists (select 1 from cron.job where jobname = 'deliver-scheduled-messages') then
+    perform cron.unschedule('deliver-scheduled-messages');
+  end if;
+end $$;
+select cron.schedule('deliver-scheduled-messages', '* * * * *', 'select public.deliver_scheduled_messages()');
