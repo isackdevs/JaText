@@ -100,6 +100,7 @@ data class MessageRow(
     /** Set when the sender unsent the message for everyone; content is empty then. */
     val unsent_at: String? = null,
     val is_forwarded: Boolean = false,
+    val attachments: List<AttachmentRow>? = null,
 )
 
 @Serializable
