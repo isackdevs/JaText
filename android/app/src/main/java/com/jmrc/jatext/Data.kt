@@ -16,10 +16,14 @@ import io.github.jan.supabase.storage.storage
 import io.ktor.http.ContentType
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 
 // Same project as the web app. The anon key is public by design; row level
@@ -105,6 +109,9 @@ data class MessageRow(
     /** Poll question and options; votes are in poll_votes. */
     val poll: PollData? = null,
 )
+
+/** Reads create_poll's row; unknown columns are ignored. */
+private val pollJson = Json { ignoreUnknownKeys = true; coerceInputValues = true }
 
 @Serializable
 data class HiddenRow(val message_id: String)
@@ -253,15 +260,41 @@ object Repo {
 
     /** Messages at or after [since] (inclusive; duplicates are dropped by id on the client). */
     /** Creates a poll (2 to 10 options). The database checks the rules and returns the message. */
-    suspend fun createPoll(conversationId: String, question: String, options: List<String>): MessageRow {
-        val row = supabase.postgrest.rpc("create_poll", buildJsonObject {
+    /**
+     * Creates a poll. create_poll returns one messages row; PostgREST may send it as an object
+     * or as a one-item array, so read the raw JSON and accept both instead of assuming a shape.
+     */
+    suspend fun createPoll(
+        conversationId: String,
+        question: String,
+        options: List<String>,
+        endsAt: String? = null,
+    ): MessageRow {
+        val raw = supabase.postgrest.rpc("create_poll", buildJsonObject {
             put("p_conversation", conversationId)
             put("p_question", question)
             put("p_options", JsonArray(options.map { JsonPrimitive(it) }))
-        }).decodeSingle<MessageRow>()
+            put("p_ends_at", endsAt)
+        }).decodeAs<JsonElement>()
+        val obj = (raw as? JsonArray)?.firstOrNull()?.jsonObject ?: raw.jsonObject
+        val row = pollJson.decodeFromJsonElement<MessageRow>(obj)
         Push.notifyRecipients(row.id)
         return row
     }
+
+    /** Ends a poll you sent now. Everyone in the chat sees it ended on their next refresh or realtime update. */
+    suspend fun endPoll(messageId: String) {
+        supabase.postgrest.rpc("end_poll", buildJsonObject {
+            put("p_message", messageId)
+        })
+    }
+
+    /** Current poll bodies, to pick up an early end. */
+    suspend fun pollEndings(messageIds: List<String>): List<PollEndRow> =
+        if (messageIds.isEmpty()) emptyList()
+        else supabase.from("messages").select(Columns.raw("id, poll")) {
+            filter { isIn("id", messageIds) }
+        }.decodeList<PollEndRow>()
 
     /** One vote per person; a second tap leaves the first vote in place. */
     suspend fun votePoll(messageId: String, option: Int) {

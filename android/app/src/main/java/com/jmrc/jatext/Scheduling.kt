@@ -14,6 +14,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -437,7 +438,16 @@ fun PlusMenuOverlay(
                 Modifier
                     .width(260.dp)
                     .clip(RoundedCornerShape(24.dp))
-                    .glass(RoundedCornerShape(24.dp), dark, alpha = 0.95f)
+                    // Grey frosted tinted glass. Opaque enough that the chat behind never shows through.
+                    .background(
+                        if (dark) Color(0xF03A3D45) else Color(0xF0DADBE0),
+                        RoundedCornerShape(24.dp),
+                    )
+                    .border(
+                        1.dp,
+                        if (dark) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.7f),
+                        RoundedCornerShape(24.dp),
+                    )
                     .padding(vertical = 8.dp),
             ) {
                 PlusRow(index = 0, open = open, label = "Attachments", icon = Icons.Filled.AttachFile, dark = dark) {

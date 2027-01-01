@@ -283,6 +283,8 @@ fun ChatScreen(
     var pollOpen by remember(conv.id) { mutableStateOf(false) }
     // Votes for the polls in this chat, by message id. Loaded, then kept live over realtime.
     val pollVotes = remember(conv.id) { mutableStateMapOf<String, List<PollVoteRow>>() }
+    // End times of polls in this chat, by message id, once they are ended early or refreshed.
+    val pollEnds = remember(conv.id) { mutableStateMapOf<String, String>() }
     // Voice-note transcripts kept on this device, and the notes being transcribed now.
     val transcripts = remember(conv.id) { mutableStateMapOf<String, String>().apply { putAll(Transcripts.load(context)) } }
     val transcribing = remember(conv.id) { mutableStateListOf<String>() }
@@ -468,6 +470,12 @@ fun ChatScreen(
                 if (votes != null) for (id in pollIds) {
                     val fresh = votes.filter { it.message_id == id }
                     if (fresh != pollVotes[id]) pollVotes[id] = fresh
+                }
+                // Early ends by the sender arrive here too.
+                val bodies = runCatching { Repo.pollEndings(pollIds) }.getOrNull()
+                bodies?.forEach { row ->
+                    val ends = row.poll?.ends_at
+                    if (ends != null && pollEnds[row.id] != ends) pollEnds[row.id] = ends
                 }
             }
         }
@@ -688,6 +696,15 @@ fun ChatScreen(
         val ids = pollKey.split(",")
         val rows = runCatching { Repo.pollVotes(ids) }.getOrNull() ?: return@LaunchedEffect
         for (id in ids) pollVotes[id] = rows.filter { it.message_id == id }
+    }
+
+    // The sender ends a poll now. The end time is set to now for everyone on the next refresh.
+    fun endPoll(messageId: String) {
+        scope.launch {
+            runCatching { Repo.endPoll(messageId) }
+                .onSuccess { pollEnds[messageId] = java.time.Instant.now().toString() }
+                .onFailure { Toast.makeText(context, it.message ?: "Could not end the poll.", Toast.LENGTH_SHORT).show() }
+        }
     }
 
     fun castPollVote(messageId: String, option: Int) {
@@ -1134,6 +1151,8 @@ fun ChatScreen(
                                                 meId = me.id,
                                                 mine = mine,
                                                 onVote = { id, option -> castPollVote(id, option) },
+                                                endsAt = pollEnds[pid] ?: b.poll!!.ends_at,
+                                                onEnd = { id -> endPoll(id) },
                                             )
                                             Spacer(Modifier.height(6.dp))
                                         }
@@ -1236,9 +1255,10 @@ fun ChatScreen(
                 Box(Modifier.clip(CircleShape).clickable { showProfile = true }) {
                     PresenceAvatar(url = other.avatar_url, name = otherName, size = 44, userId = other.id)
                 }
+                // The name pill sits below the avatar. It no longer overlaps the presence dot at the corner.
                 Row(
                     Modifier
-                        .offset(y = (-10).dp)
+                        .padding(top = 6.dp)
                         .background(Color.Black, RoundedCornerShape(50))
                         .clickable { showProfile = true }
                         .padding(horizontal = 12.dp, vertical = 4.dp),

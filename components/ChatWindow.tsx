@@ -46,6 +46,7 @@ import { isChatThemeKey, themeBackground, useIsWide, type ChatThemeKey, type The
 import Avatar from "@/components/Avatar";
 import { PlusMenu, ScheduleModal, ScheduledList, type PlusChoice } from "@/components/Scheduling";
 import { PollBlock, PollModal, usePollVotes } from "@/components/Polls";
+import VoiceNote from "@/components/VoiceNote";
 import { getDraft, setDraft } from "@/components/drafts";
 import ProfileModal from "@/components/ProfileModal";
 import ReportUserModal from "@/components/ReportUserModal";
@@ -160,6 +161,23 @@ export default function ChatWindow({
     [messages]
   );
   const polls = usePollVotes(conversation.id, pollIds, user.id);
+  // The sender ends a poll now: the end time is set to now, for everyone, over realtime.
+  const endPoll = useCallback(
+    async (id: string) => {
+      const { error: err } = await supabase.rpc("end_poll", { p_message: id });
+      if (err) {
+        setNotice(err.message);
+        return;
+      }
+      const at = new Date().toISOString();
+      setMessages((prev) =>
+        prev.map((x) =>
+          (x.id === id || x.real_id === id) && x.poll ? { ...x, poll: { ...x.poll, ends_at: at } } : x
+        )
+      );
+    },
+    [supabase]
+  );
   const [scheduleRefresh, setScheduleRefresh] = useState(0);
   const [picked, setPicked] = useState<PickedFile[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -382,6 +400,8 @@ export default function ChatWindow({
                     content: m.content,
                     unsent_at: m.unsent_at ?? null,
                     is_forwarded: m.is_forwarded ?? x.is_forwarded,
+                    // Ending a poll early arrives as an update to its poll body.
+                    poll: m.poll ?? x.poll,
                   }
                 : x
             )
@@ -1399,7 +1419,7 @@ export default function ChatWindow({
             <button
               onClick={() => setShowProfile(true)}
               title="View profile"
-              className="z-10 -mt-2.5 flex items-center gap-1 rounded-full border border-black/5 bg-black text-white px-3 py-1 shadow-[0_4px_16px_rgba(0,0,0,0.10)] backdrop-blur-xl transition-transform duration-150 hover:scale-[1.03] active:scale-95 dark:border-white/10 dark:bg-black"
+              className="relative z-10 mt-1.5 flex items-center gap-1 rounded-full border border-black/5 bg-black text-white px-3 py-1 shadow-[0_4px_16px_rgba(0,0,0,0.10)] backdrop-blur-xl transition-transform duration-150 hover:scale-[1.03] active:scale-95 dark:border-white/10 dark:bg-black"
             >
               <span
                 title={handle(other)}
@@ -1626,6 +1646,7 @@ export default function ChatWindow({
                           const err = await polls.cast(pid, option);
                           if (err) setNotice(err);
                         }}
+                        onEnd={endPoll}
                       />
                     ) : (
                       m.content
@@ -2385,12 +2406,7 @@ function AttachmentList({ items, mine }: { items: Attachment[]; mine: boolean })
       )}
       {others.map((a, i) =>
         a.kind === "audio" ? (
-          <div key={`${a.url}-${i}`} className="flex flex-col gap-1">
-            <audio controls preload="metadata" src={a.url || undefined} className="h-9 max-w-full" />
-            {a.duration !== undefined && (
-              <span className="text-[11px] opacity-70">{formatDuration(a.duration)}</span>
-            )}
-          </div>
+          <VoiceNote key={`${a.url}-${i}`} src={a.url} duration={a.duration} />
         ) : (
           <a
             key={`${a.url}-${i}`}
