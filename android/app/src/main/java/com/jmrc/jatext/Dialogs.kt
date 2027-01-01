@@ -235,10 +235,11 @@ fun ProfileDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 // Half of the avatar sits over the banner; the layout keeps it in normal flow.
-                Avatar(
+                PresenceAvatar(
                     url = profile.avatar_url,
                     name = name,
                     size = 96,
+                    userId = profile.id,
                     modifier = Modifier.negativeTop(48.dp),
                 )
                 Text(name, fontSize = 21.sp, fontWeight = FontWeight.Bold)

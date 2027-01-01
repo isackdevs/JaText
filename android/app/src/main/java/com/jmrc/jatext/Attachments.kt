@@ -8,6 +8,19 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import kotlinx.coroutines.delay
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -237,28 +250,88 @@ class VoiceRecorder(private val context: Context) {
     }
 }
 
-/** Play and pause for one voice note. The player is released when the bubble leaves the screen. */
+private val VoicePurple = Color(0xFF8450FC)
+
+/** Dot sizes for the waveform. The same voice note always gets the same dots. */
+private fun voiceBars(seed: String): FloatArray {
+    val rnd = java.util.Random(seed.hashCode().toLong())
+    return FloatArray(36) { 0.2f + 0.8f * rnd.nextFloat() }
+}
+
+/**
+ * Voice note pill, copied from the reference: purple capsule, white play disc, a dotted
+ * waveform and the time. Tap or drag the waveform to move through the note. Progress glides
+ * while it plays. Right-click or hold still opens Transcribe on the bubble.
+ */
 @Composable
 fun VoiceNotePlayer(url: String, duration: Double?, mine: Boolean) {
     var playing by remember(url) { mutableStateOf(false) }
     var ready by remember(url) { mutableStateOf(false) }
+    var totalMs by remember(url) { mutableIntStateOf(((duration ?: 0.0) * 1000).toInt()) }
+    var posMs by remember(url) { mutableIntStateOf(0) }
+    var dragFrac by remember(url) { mutableStateOf<Float?>(null) }
+    var widthPx by remember(url) { mutableFloatStateOf(1f) }
+    val bars = remember(url) { voiceBars(url) }
     val player = remember(url) { MediaPlayer() }
+
     DisposableEffect(url) {
         runCatching {
             player.setDataSource(url)
-            player.setOnCompletionListener { playing = false }
-            player.setOnPreparedListener { ready = true }
+            player.setOnCompletionListener {
+                playing = false
+                posMs = 0
+                runCatching { player.seekTo(0) }
+            }
+            player.setOnPreparedListener {
+                ready = true
+                if (totalMs <= 0) totalMs = player.duration.coerceAtLeast(0)
+            }
             player.prepareAsync()
         }
         onDispose { runCatching { player.release() } }
     }
-    val ink = if (mine) Color.White else MaterialTheme.colorScheme.onSurface
-    Row(verticalAlignment = Alignment.CenterVertically) {
+
+    // Read the position while it plays, about 30 times a second, so the progress moves smoothly.
+    LaunchedEffect(playing, url) {
+        while (playing) {
+            if (dragFrac == null) posMs = runCatching { player.currentPosition }.getOrDefault(posMs)
+            delay(33)
+        }
+    }
+
+    fun seekTo(frac: Float) {
+        if (!ready || totalMs <= 0) {
+            dragFrac = null
+            return
+        }
+        val target = (frac.coerceIn(0f, 1f) * totalMs).toInt()
+        runCatching { player.seekTo(target) }
+        posMs = target
+        dragFrac = null
+    }
+
+    val fraction = dragFrac ?: if (totalMs > 0) (posMs.toFloat() / totalMs).coerceIn(0f, 1f) else 0f
+    val shownFrac by animateFloatAsState(
+        fraction,
+        animationSpec = if (dragFrac != null) snap<Float>() else tween(120),
+        label = "voiceProgress",
+    )
+    val shownMs = if (playing || posMs > 0) posMs else totalMs
+
+    Row(
+        Modifier
+            .width(200.dp)
+            .height(44.dp)
+            .clip(CircleShape)
+            .background(VoicePurple)
+            .padding(start = 6.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Box(
             Modifier
-                .size(34.dp)
+                .size(32.dp)
                 .clip(CircleShape)
-                .background(if (mine) Color.White.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.08f))
+                .background(Color.White)
                 .clickable(enabled = ready) {
                     if (playing) {
                         runCatching { player.pause() }
@@ -273,16 +346,50 @@ fun VoiceNotePlayer(url: String, duration: Double?, mine: Boolean) {
             Icon(
                 if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                 contentDescription = if (playing) "Pause" else "Play",
-                tint = ink,
+                tint = VoicePurple,
                 modifier = Modifier.size(18.dp),
             )
         }
         Spacer(Modifier.width(8.dp))
+        Canvas(
+            Modifier
+                .weight(1f)
+                .height(32.dp)
+                .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .pointerInput(url) {
+                    detectTapGestures(onTap = { o -> seekTo(o.x / widthPx) })
+                }
+                .pointerInput(url) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { o -> dragFrac = (o.x / widthPx).coerceIn(0f, 1f) },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            dragFrac = (change.position.x / widthPx).coerceIn(0f, 1f)
+                        },
+                        onDragEnd = { seekTo(dragFrac ?: 0f) },
+                        onDragCancel = { dragFrac = null },
+                    )
+                },
+        ) {
+            val n = bars.size
+            val step = size.width / n
+            val cy = size.height / 2f
+            for (i in 0 until n) {
+                val played = (i + 0.5f) / n <= shownFrac
+                drawCircle(
+                    color = Color.White.copy(alpha = if (played) 1f else 0.45f),
+                    radius = (1.6f + 1.4f * bars[i]).dp.toPx(),
+                    center = Offset(step * i + step / 2f, cy),
+                )
+            }
+        }
+        Spacer(Modifier.width(8.dp))
         Text(
-            if (duration != null) mmss(duration) else "Voice note",
-            color = ink,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
+            mmss(shownMs / 1000.0),
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
         )
     }
 }

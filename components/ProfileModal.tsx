@@ -44,6 +44,7 @@ export default function ProfileModal({
               src={profile.avatar_url}
               name={name}
               size={96}
+              presenceId={profile.id}
               className="ring-4 ring-white dark:ring-[#16181d]"
             />
 

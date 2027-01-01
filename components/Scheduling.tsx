@@ -292,7 +292,7 @@ export function PlusMenu({ onPick }: { onPick: (choice: PlusChoice) => void }) {
             <div
               role="menu"
               style={{ left: anchor.left, bottom: anchor.bottom }}
-              className={`absolute w-64 origin-bottom-left overflow-hidden rounded-3xl border border-white/70 bg-white/90 py-2 shadow-[0_20px_60px_rgba(0,0,0,0.2)] backdrop-blur-2xl dark:border-white/10 dark:bg-[#1c1f24]/95 ${
+              className={`absolute w-64 origin-bottom-left overflow-hidden rounded-3xl border border-white/70 bg-[#DCDDE2]/95 py-2 shadow-[0_20px_60px_rgba(0,0,0,0.2)] backdrop-blur-2xl dark:border-white/15 dark:bg-[#3A3D45]/95 ${
                 leaving ? "animate-[jatext-modal-out_0.16s_ease-in_forwards]" : "animate-[jatext-modal-in_0.22s_cubic-bezier(0.22,1,0.36,1)]"
               }`}
             >
