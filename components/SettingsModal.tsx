@@ -13,6 +13,8 @@ import AnnouncementModal from "@/components/AnnouncementModal";
 import BlockedUsersModal from "@/components/BlockedUsersModal";
 import { callNotify, disablePush, enablePush, ensurePush, pushSupported, unregisterPush } from "@/components/push";
 import { applyTheme, readThemePref, THEME_KEY } from "@/utils/theme";
+import BubbleStyleModal from "@/components/BubbleStyleModal";
+import { findBubbleStyle } from "@/utils/bubbleStyles";
 import { loadStarred } from "@/utils/starred";
 import type { Conversation, ThemePref, UserInfo } from "@/types";
 
@@ -68,6 +70,7 @@ export default function SettingsModal({
   const [uploading, setUploading] = useState<"avatar" | "banner" | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [pref, setPref] = useState<ThemePref>("auto");
+  const [bubbleOpen, setBubbleOpen] = useState(false);
   const avatarFileRef = useRef<HTMLInputElement>(null);
   const bannerFileRef = useRef<HTMLInputElement>(null);
 
@@ -402,6 +405,27 @@ export default function SettingsModal({
             {themeBtn("auto", "Auto")}
           </div>
         </div>
+
+        <div className="px-5 pb-1 pt-3">
+          <button
+            type="button"
+            onClick={() => setBubbleOpen(true)}
+            className="flex h-11 w-full items-center justify-between rounded-full bg-black/5 px-4 text-[14px] font-medium text-[#1D1D1F] transition-all duration-150 hover:scale-[1.01] active:scale-95 dark:bg-white/10 dark:text-white"
+          >
+            <span>Chat bubble style</span>
+            <span className="text-[13px] font-normal text-black/50 dark:text-white/50">
+              {findBubbleStyle(user.bubble_style)?.label ?? "Default"}
+            </span>
+          </button>
+        </div>
+        {bubbleOpen && (
+          <BubbleStyleModal
+            userId={user.id}
+            current={user.bubble_style ?? null}
+            onClose={() => setBubbleOpen(false)}
+            onSaved={(key) => onUpdated({ ...user, bubble_style: key })}
+          />
+        )}
         </div>
 
         <div className="min-w-0">

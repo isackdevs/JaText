@@ -183,6 +183,8 @@ data class Bubble(
     val attachments: List<AttachmentRow> = emptyList(),
     /** Poll question and options. */
     val poll: PollData? = null,
+    /** Bubble style this message was sent with (null = default blue). */
+    val bubbleStyle: String? = null,
 )
 
 private fun bubbleOf(m: MessageRow): Bubble {
@@ -198,6 +200,7 @@ private fun bubbleOf(m: MessageRow): Bubble {
         forwarded = m.is_forwarded,
         attachments = m.attachments ?: emptyList(),
         poll = m.poll,
+        bubbleStyle = m.bubble_style,
     )
 }
 
@@ -584,6 +587,7 @@ fun ChatScreen(
                     java.time.OffsetDateTime.now().toString(),
                     replyTo = parentId,
                     pending = true,
+                    bubbleStyle = me.bubble_style,
                 )
             )
         } else {
@@ -593,7 +597,7 @@ fun ChatScreen(
         }
         scope.launch {
             try {
-                val row = Repo.sendMessage(conv.id, me.id, clean, parentId)
+                val row = Repo.sendMessage(conv.id, me.id, clean, parentId, bubbleStyle = me.bubble_style)
                 val i = bubbles.indexOfFirst { it.key == key }
                 if (i >= 0 && bubbles[i].serverId == null) {
                     bubbles[i] = bubbles[i].copy(serverId = row.id, createdAt = row.created_at, pending = false)
@@ -1056,14 +1060,18 @@ fun ChatScreen(
                             } else {
                                 RoundedCornerShape(topStart = r, topEnd = r, bottomStart = if (endGroup) tail else r, bottomEnd = r)
                             }
+                            // A chosen bubble style draws its own picture; the default is the blue or grey bubble.
+                            val look = bubbleStyleOf(b.bubbleStyle)
                             val bubbleModifier = Modifier
                                 .widthIn(max = 280.dp)
-                                .clip(shape)
                                 .then(
-                                    if (mine) Modifier.background(BlueBrush)
-                                    else Modifier
-                                        .background(if (dark) OtherBubbleDark else Color.White.copy(alpha = 0.85f))
-                                        .border(1.dp, if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f), shape)
+                                    if (look != null) stickerBubbleModifier(look)
+                                    else Modifier.clip(shape).then(
+                                        if (mine) Modifier.background(BlueBrush)
+                                        else Modifier
+                                            .background(if (dark) OtherBubbleDark else Color.White.copy(alpha = 0.85f))
+                                            .border(1.dp, if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.05f), shape)
+                                    )
                                 )
                                 .then(if (isSelected || flashId == id) Modifier.border(2.dp, Blue, shape) else Modifier)
                                 .onGloballyPositioned { rect = it.boundsInWindow() }
@@ -1111,8 +1119,8 @@ fun ChatScreen(
                                     }
                                 }
                                 Box(bubbleModifier) {
-                                    Column {
-                                        val meta = if (mine) Color.White.copy(alpha = 0.78f) else muted
+                                    Column(if (look != null) Modifier.padding(horizontal = 20.dp, vertical = 14.dp) else Modifier) {
+                                        val meta = if (look != null) look.ink.copy(alpha = 0.7f) else if (mine) Color.White.copy(alpha = 0.78f) else muted
                                         if (!b.unsent && b.attachments.isNotEmpty()) {
                                             AttachmentBlock(items = b.attachments, mine = mine)
                                             Spacer(Modifier.height(6.dp))
@@ -1164,6 +1172,7 @@ fun ChatScreen(
                                                 fontStyle = if (b.unsent) FontStyle.Italic else FontStyle.Normal,
                                                 color = when {
                                                     b.unsent -> muted
+                                                    look != null -> look.ink
                                                     mine -> Color.White
                                                     else -> MaterialTheme.colorScheme.onSurface
                                                 },
@@ -1258,7 +1267,7 @@ fun ChatScreen(
                 // The name pill sits below the avatar. It no longer overlaps the presence dot at the corner.
                 Row(
                     Modifier
-                        .padding(top = 10.dp)
+                        .padding(top = 4.dp)
                         .background(Color.Black, RoundedCornerShape(50))
                         .clickable { showProfile = true }
                         .padding(horizontal = 12.dp, vertical = 4.dp),
@@ -1817,7 +1826,7 @@ fun ChatScreen(
                                 .background(fieldFill)
                                 .clickable {
                                     vm.viewModelScope.launch {
-                                        runCatching { Repo.sendMessage(c.id, me.id, content, forwarded = true) }
+                                        runCatching { Repo.sendMessage(c.id, me.id, content, forwarded = true, bubbleStyle = me.bubble_style) }
                                     }
                                     close()
                                 }

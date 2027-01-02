@@ -600,6 +600,7 @@ fun SettingsPanel(
     // Inbox is for everyone. Reports and announcements show only for the moderator.
     var isMod by remember { mutableStateOf(false) }
     var openInbox by remember { mutableStateOf(false) }
+    var openBubble by remember { mutableStateOf(false) }
     var openReports by remember { mutableStateOf(false) }
     var openBlocked by remember { mutableStateOf(false) }
     var openAnnounce by remember { mutableStateOf(false) }
@@ -853,6 +854,32 @@ fun SettingsPanel(
                 }
             }
 
+            if (section == "all" || section == "appearance") {
+                Spacer(Modifier.height(18.dp))
+                Text("Chat bubbles", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { openBubble = true },
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Bubble style", modifier = Modifier.weight(1f))
+                    Text(
+                        bubbleStyleOf(me.bubble_style)?.label ?: "Default",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                    )
+                }
+            }
+            if (openBubble) {
+                BubbleStyleDialog(
+                    userId = me.id,
+                    current = me.bubble_style,
+                    dark = dark,
+                    onSaved = { key -> vm.updateMe(me.copy(bubble_style = key)) },
+                    onClose = { openBubble = false },
+                )
+            }
             Spacer(Modifier.height(18.dp))
             SettingsActionRow(Icons.Filled.Notifications, "Inbox", dark) { openInbox = true }
             Spacer(Modifier.height(8.dp))

@@ -9,6 +9,7 @@ export interface Profile {
   bio?: string | null;
   pronouns?: string | null;
   banner_url?: string | null;
+  bubble_style?: string | null;
 }
 
 export interface UserInfo {
@@ -21,6 +22,7 @@ export interface UserInfo {
   bio: string | null;
   pronouns: string | null;
   banner_url: string | null;
+  bubble_style: string | null;
 }
 
 export interface LastMessage {
@@ -57,6 +59,7 @@ export interface ChatMessage {
   attachments?: Attachment[] | null;
   /** Poll question and options; votes are in poll_votes. */
   poll?: { question: string; options: string[] } | null;
+  bubble_style?: string | null;
   pending?: boolean;
   failed?: boolean;
 }
