@@ -402,7 +402,8 @@ fun PollBlock(
     val ended = endMs != null && nowMs >= endMs
     val total = votes.size
     val myChoice = votes.firstOrNull { it.user_id == meId }?.option_index
-    val canVote = myChoice == null && !ended
+    // A person can change their vote until the poll ends; the latest choice counts.
+    val canChange = !ended
     val ink = if (mine) Color.White else MaterialTheme.colorScheme.onSurface
     val muted = ink.copy(alpha = 0.7f)
     val track = if (mine) Color.White.copy(alpha = 0.22f) else Color(0xFF007AFF).copy(alpha = 0.18f)
@@ -431,7 +432,7 @@ fun PollBlock(
                         BorderStroke(1.dp, if (mine) Color.White.copy(alpha = 0.3f) else ink.copy(alpha = 0.15f)),
                         RoundedCornerShape(12.dp),
                     )
-                    .clickable(enabled = canVote) { onVote(messageId, i) },
+                    .clickable(enabled = canChange) { if (!chosen) onVote(messageId, i) },
             ) {
                 Box(
                     Modifier
@@ -483,7 +484,9 @@ fun PollBlock(
             buildString {
                 append("$total ${if (total == 1) "vote" else "votes"}")
                 if (status.isNotEmpty()) append(" · $status")
-                if (canVote && myChoice == null) append(" · Tap an option to vote")
+                if (canChange) {
+                    append(if (myChoice == null) " · Tap an option to vote" else " · Tap another option to change your vote")
+                }
             },
             color = muted,
             fontSize = 12.sp,

@@ -1419,7 +1419,7 @@ export default function ChatWindow({
             <button
               onClick={() => setShowProfile(true)}
               title="View profile"
-              className="relative z-10 mt-1.5 flex items-center gap-1 rounded-full border border-black/5 bg-black text-white px-3 py-1 shadow-[0_4px_16px_rgba(0,0,0,0.10)] backdrop-blur-xl transition-transform duration-150 hover:scale-[1.03] active:scale-95 dark:border-white/10 dark:bg-black"
+              className="relative z-10 mt-2.5 flex items-center gap-1 rounded-full border border-black/5 bg-black text-white px-3 py-1 shadow-[0_4px_16px_rgba(0,0,0,0.10)] backdrop-blur-xl transition-transform duration-150 hover:scale-[1.03] active:scale-95 dark:border-white/10 dark:bg-black"
             >
               <span
                 title={handle(other)}
@@ -2406,7 +2406,7 @@ function AttachmentList({ items, mine }: { items: Attachment[]; mine: boolean })
       )}
       {others.map((a, i) =>
         a.kind === "audio" ? (
-          <VoiceNote key={`${a.url}-${i}`} src={a.url} duration={a.duration} />
+          <VoiceNote key={`${a.url}-${i}`} src={a.url} duration={a.duration} mine={mine} />
         ) : (
           <a
             key={`${a.url}-${i}`}

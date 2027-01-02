@@ -260,6 +260,19 @@ export function usePollVotes(conversationId: string, pollIds: string[], meId: st
           });
         }
       )
+      // Someone changed their vote: replace their choice so the bars move for everyone.
+      .on(
+        "postgres_changes",
+        { event: "UPDATE", schema: "public", table: "poll_votes" },
+        (payload) => {
+          const r = payload.new as PollVote;
+          setVotes((prev) => {
+            const list = prev[r.message_id];
+            if (!list) return prev;
+            return { ...prev, [r.message_id]: [...list.filter((v) => v.user_id !== r.user_id), r] };
+          });
+        }
+      )
       .subscribe();
     return () => {
       supabase.removeChannel(channel);
@@ -317,7 +330,8 @@ export function PollBlock({
   const ended = endMs !== null && !Number.isNaN(endMs) && nowMs >= endMs;
   const total = votes.length;
   const myChoice = votes.find((v) => v.user_id === meId)?.option_index;
-  const canVote = myChoice === undefined && !ended;
+  // A person can change their vote until the poll ends; the latest choice counts.
+  const canChange = !ended;
   const counts = poll.options.map((_, i) => votes.filter((v) => v.option_index === i).length);
   const ink = mine ? "text-white" : "text-[#1D1D1F] dark:text-white";
   const muted = mine ? "text-white/75" : "text-black/55 dark:text-white/60";
@@ -339,14 +353,14 @@ export function PollBlock({
           <button
             key={i}
             type="button"
-            disabled={!canVote}
+            disabled={!canChange}
             onClick={(e) => {
               e.stopPropagation();
-              onVote(messageId, i);
+              if (!chosen) onVote(messageId, i);
             }}
             className={`relative overflow-hidden rounded-xl border text-left transition-all duration-200 ${
               mine ? "border-white/30" : "border-black/10 dark:border-white/15"
-            } ${canVote ? "hover:scale-[1.01] active:scale-[0.99]" : ""} disabled:cursor-default`}
+            } ${canChange ? "hover:scale-[1.01] active:scale-[0.99]" : ""} disabled:cursor-default`}
           >
             <span
               className={`absolute inset-y-0 left-0 rounded-xl transition-[width] duration-500 ease-out ${track}`}
@@ -379,7 +393,7 @@ export function PollBlock({
       <div className={`text-[12px] ${muted}`}>
         {total} {total === 1 ? "vote" : "votes"}
         {status ? ` · ${status}` : ""}
-        {canVote && myChoice === undefined ? " · Tap an option to vote" : ""}
+        {canChange ? (myChoice === undefined ? " · Tap an option to vote" : " · Tap another option to change your vote") : ""}
       </div>
       {mine && !ended && onEnd && (
         <button

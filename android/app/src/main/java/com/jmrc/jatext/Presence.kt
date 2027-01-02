@@ -31,6 +31,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -83,23 +84,25 @@ object PresenceControl {
                 launch {
                     runCatching { ch.presenceChangeFlow().collect { refresh() } }
                 }
-                // Re-read on a timer as well, so the set never stays stale after a missed event.
+                // Re-read on a short timer as well, so the set never stays stale after a missed event.
                 launch {
                     while (true) {
-                        delay(15_000)
+                        delay(5_000)
                         refresh()
                     }
                 }
                 // Track when the socket is subscribed and I am in the foreground. Subscribing again
                 // after a reconnect tracks me again. Leaving the foreground untracks me.
+                // While online, re-announce every 20 seconds. Other devices refresh from these
+                // updates, so people who were already online when I opened the app show as online.
                 launch {
                     combine(ch.status, active) { status, foreground ->
                         status == RealtimeChannel.Status.SUBSCRIBED && foreground
                     }
                         .distinctUntilChanged()
-                        .collect { online ->
+                        .collectLatest { online ->
                             if (online) {
-                                runCatching {
+                                fun announce() = runCatching {
                                     ch.track(
                                         buildJsonObject {
                                             put("user_id", uid)
@@ -107,7 +110,12 @@ object PresenceControl {
                                         },
                                     )
                                 }
+                                announce()
                                 refresh()
+                                while (true) {
+                                    delay(20_000)
+                                    announce()
+                                }
                             } else {
                                 runCatching { ch.untrack() }
                             }
@@ -180,7 +188,7 @@ fun PresenceAvatar(url: String?, name: String, size: Int, userId: String?, modif
         PresenceDot(
             online = OnlineState.isOnline(userId),
             avatarSize = size,
-            modifier = Modifier.align(Alignment.BottomEnd).offset(x = 1.dp, y = 1.dp),
+            modifier = Modifier.align(Alignment.BottomEnd),
         )
     }
 }

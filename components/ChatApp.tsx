@@ -481,12 +481,19 @@ export default function ChatApp() {
     channel.on("presence", { event: "sync" }, () => {
       setOnlineIds(new Set(Object.keys(channel.presenceState())));
     });
+    // Re-announce every 20 seconds. Other devices refresh their list from these updates,
+    // so someone who was already online when they opened the chat appears promptly.
+    let beat: number | null = null;
+    const announce = () =>
+      void channel.track({ user_id: uid, online_at: new Date().toISOString() });
     channel.subscribe((status) => {
       if (status === "SUBSCRIBED") {
-        void channel.track({ user_id: uid, online_at: new Date().toISOString() });
+        announce();
+        if (beat === null) beat = window.setInterval(announce, 20_000);
       }
     });
     return () => {
+      if (beat !== null) window.clearInterval(beat);
       void supabase.removeChannel(channel);
     };
   }, [supabase, uid]);

@@ -1258,7 +1258,7 @@ fun ChatScreen(
                 // The name pill sits below the avatar. It no longer overlaps the presence dot at the corner.
                 Row(
                     Modifier
-                        .padding(top = 6.dp)
+                        .padding(top = 10.dp)
                         .background(Color.Black, RoundedCornerShape(50))
                         .clickable { showProfile = true }
                         .padding(horizontal = 12.dp, vertical = 4.dp),
@@ -1961,17 +1961,22 @@ private fun SheetButton(
 
 @Composable
 private fun UndoBar(label: String, progress: Float, dark: Boolean, onUndo: () -> Unit) {
+    // Solid enough to read over any photo behind it. Dark mode gets a dark panel with light text.
+    val shape = RoundedCornerShape(18.dp)
+    val ink = if (dark) Color.White else Color(0xFF1D1D1F)
     Column(
         Modifier
             .widthIn(max = 320.dp)
             .fillMaxWidth()
-            .glass(RoundedCornerShape(18.dp), dark, alpha = 0.92f),
+            .clip(shape)
+            .background(if (dark) Color(0xF22B2E35) else Color.White.copy(alpha = 0.95f), shape)
+            .border(1.dp, if (dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.06f), shape),
     ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(label, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Text(label, fontSize = 14.sp, color = ink, modifier = Modifier.weight(1f))
             Text(
                 "Undo",
                 fontSize = 14.sp,
