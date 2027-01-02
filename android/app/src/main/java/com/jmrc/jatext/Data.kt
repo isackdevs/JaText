@@ -66,6 +66,8 @@ data class ProfileRow(
     val pronouns: String? = null,
     val banner_url: String? = null,
     val custom_status: String? = null,
+    /** Chat bubble style the person picked (null = default blue). */
+    val bubble_style: String? = null,
 )
 
 /** The other person's receipt marks in a chat. Times are server ISO strings. */
@@ -108,6 +110,8 @@ data class MessageRow(
     val attachments: List<AttachmentRow>? = null,
     /** Poll question and options; votes are in poll_votes. */
     val poll: PollData? = null,
+    /** Bubble style copied on send (null = default blue). */
+    val bubble_style: String? = null,
 )
 
 /** Reads create_poll's row; unknown columns are ignored. */
@@ -218,6 +222,7 @@ data class NewMessage(
     val content: String,
     val reply_to: String? = null,
     val is_forwarded: Boolean = false,
+    val bubble_style: String? = null,
 )
 
 object Repo {
@@ -229,6 +234,11 @@ object Repo {
     }
 
     /** Partial update: only the keys in [fields] are touched. */
+    /** Save the chat bubble style on my profile; null goes back to the default blue. */
+    suspend fun setBubbleStyle(uid: String, key: String?) {
+        updateProfile(uid, buildJsonObject { put("bubble_style", key) })
+    }
+
     suspend fun updateProfile(uid: String, fields: JsonObject) {
         supabase.from("profiles").update(fields) { filter { eq("id", uid) } }
     }
@@ -346,9 +356,10 @@ object Repo {
         content: String,
         replyTo: String? = null,
         forwarded: Boolean = false,
+        bubbleStyle: String? = null,
     ): MessageRow =
         supabase.from("messages")
-            .insert(NewMessage(conversationId, senderId, content, replyTo, forwarded)) { select() }
+            .insert(NewMessage(conversationId, senderId, content, replyTo, forwarded, bubbleStyle)) { select() }
             .decodeSingle<MessageRow>()
             .also { Push.notifyRecipients(it.id) }
 

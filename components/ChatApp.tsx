@@ -15,7 +15,7 @@ import type { ChatMessage, Conversation, Profile, UserInfo } from "@/types";
 const UNSENT_PREVIEW = "This message was unsended.";
 
 const PROFILE_COLS =
-  "id, full_name, email, avatar_url, username, bio, pronouns, banner_url";
+  "id, full_name, email, avatar_url, username, bio, pronouns, banner_url, bubble_style";
 
 function LoadingScreen() {
   return (
@@ -103,6 +103,7 @@ export default function ChatApp() {
           bio: null,
           pronouns: null,
           banner_url: null,
+          bubble_style: null,
         };
         await supabase.from("profiles").upsert(fallback);
         profile = fallback;
@@ -234,6 +235,7 @@ export default function ChatApp() {
         bio: p.bio ?? null,
         pronouns: p.pronouns ?? null,
         banner_url: p.banner_url ?? null,
+        bubble_style: p.bubble_style ?? null,
       });
       setConversations(loaded);
       setRequestCount(pending ?? 0);
@@ -376,6 +378,7 @@ export default function ChatApp() {
                   bio: p.bio ?? null,
                   pronouns: p.pronouns ?? null,
                   banner_url: p.banner_url ?? null,
+                  bubble_style: p.bubble_style ?? u.bubble_style ?? null,
                 }
               : u
           );
@@ -559,6 +562,7 @@ export default function ChatApp() {
                 prev.map((c) => (c.id === id ? { ...c, theme_key: key, theme_url: url } : c))
               )
             }
+            onBubbleSaved={(key) => setUser((u) => (u ? { ...u, bubble_style: key } : u))}
             onRemoved={(id) => {
               setConversations((prev) => prev.filter((c) => c.id !== id));
               select(null);

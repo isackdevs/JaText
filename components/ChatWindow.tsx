@@ -41,6 +41,7 @@ import {
   type Attachment,
 } from "@/components/attachments";
 import ChatThemeModal from "@/components/ChatThemeModal";
+import BubbleStyleModal from "@/components/BubbleStyleModal";
 import { transcribeVoiceNote } from "@/components/transcribe";
 import { isChatThemeKey, themeBackground, useIsWide, type ChatThemeKey, type ThemePick } from "@/utils/chatThemes";
 import Avatar from "@/components/Avatar";
@@ -57,6 +58,7 @@ import {
 } from "@/utils/chatActions";
 import { dayLabel, handle, startOfLocal, timeShort } from "@/utils/format";
 import { notifyMessage } from "@/components/push";
+import { bubbleLook } from "@/utils/bubbleStyles";
 import type { ChatMessage, Conversation, UserInfo } from "@/types";
 
 const THIRTY_MIN = 30 * 60 * 1000;
@@ -65,7 +67,7 @@ const TYPING_VISIBLE_MS = 2600;
 const UNDO_MS = 5000;
 const LONG_PRESS_MS = 450;
 const MENU_OUT_MS = 160;
-const MSG_COLS = "id, sender_id, content, created_at, reply_to, unsent_at, is_forwarded, attachments, poll";
+const MSG_COLS = "id, sender_id, content, created_at, reply_to, unsent_at, is_forwarded, attachments, poll, bubble_style";
 const UNSENT_TEXT = "This message was unsended.";
 
 /** Database id of a message (optimistic copies keep the real id in real_id). */
@@ -131,6 +133,7 @@ export default function ChatWindow({
   onOpenChat,
   onRemoved,
   onThemeChanged,
+  onBubbleSaved,
 }: {
   user: UserInfo;
   conversation: Conversation;
@@ -143,6 +146,8 @@ export default function ChatWindow({
   onRemoved: (id: string) => void;
   /** Called after this chat's theme is saved, so the list and the chat stay in step. */
   onThemeChanged: (id: string, key: ChatThemeKey, url: string | null) => void;
+  /** Called after my chat bubble style is saved, so the sent messages use it. */
+  onBubbleSaved?: (key: string | null) => void;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -227,6 +232,7 @@ export default function ChatWindow({
   const [searchOpen, setSearchOpen] = useState(false);
   // Chat theme pop-up. themePick is the selection while it is open (null = saved theme).
   const [themeOpen, setThemeOpen] = useState(false);
+  const [bubbleOpen, setBubbleOpen] = useState(false);
   const [themePick, setThemePick] = useState<ThemePick | null>(null);
   const wide = useIsWide();
   const savedKey = isChatThemeKey(conversation.theme_key) ? conversation.theme_key : "default";
@@ -766,6 +772,7 @@ export default function ChatWindow({
       created_at: new Date().toISOString(),
       reply_to: parent,
       pending: true,
+      bubble_style: user.bubble_style ?? null,
       attachments: parts.map((p) => ({
         kind: p.kind,
         url: p.preview ?? "",
@@ -786,6 +793,7 @@ export default function ChatWindow({
         .insert({
           conversation_id: conversation.id,
           sender_id: user.id,
+          bubble_style: user.bubble_style ?? null,
           content: caption,
           reply_to: parent,
           attachments: uploaded,
@@ -910,6 +918,7 @@ export default function ChatWindow({
         created_at: new Date().toISOString(),
         reply_to: parent,
         pending: true,
+        bubble_style: user.bubble_style ?? null,
       };
       setMessages((prev) => [...prev, temp]);
 
@@ -918,6 +927,7 @@ export default function ChatWindow({
         .insert({
           conversation_id: conversation.id,
           sender_id: user.id,
+          bubble_style: user.bubble_style ?? null,
           content,
           reply_to: parent,
         })
@@ -972,6 +982,7 @@ export default function ChatWindow({
       .insert({
         conversation_id: convId,
         sender_id: user.id,
+        bubble_style: user.bubble_style ?? null,
         content,
         is_forwarded: true,
       })
@@ -1337,7 +1348,7 @@ export default function ChatWindow({
     { key: "search", label: "Search", icon: <Search size={16} />, run: () => { closeActions(); setSearchOpen(true); } },
     { key: "select", label: "Select messages", icon: <CheckSquare size={16} />, run: () => { closeActions(); setSelectMode(true); setSelected(new Set()); } },
     { key: "theme", label: "Chat theme", run: () => { closeActions(); setThemeOpen(true); } },
-    { key: "bubble", label: "Chat bubble", soon: true, run: () => {} },
+    { key: "bubble", label: "Chat bubble", run: () => { closeActions(); setBubbleOpen(true); } },
     { key: "close", label: "Close chat", icon: <X size={16} />, run: () => { closeActions(); goBack(); } },
     { key: "report", label: "Report", icon: <Flag size={16} />, run: () => { closeActions(); setReportOpen(true); } },
     { key: "block", label: blockedByMe ? "Unblock" : "Block", icon: <Ban size={16} />, run: () => { closeActions(); void toggleBlock(); } },
@@ -1419,7 +1430,7 @@ export default function ChatWindow({
             <button
               onClick={() => setShowProfile(true)}
               title="View profile"
-              className="relative z-10 mt-2.5 flex items-center gap-1 rounded-full border border-black/5 bg-black text-white px-3 py-1 shadow-[0_4px_16px_rgba(0,0,0,0.10)] backdrop-blur-xl transition-transform duration-150 hover:scale-[1.03] active:scale-95 dark:border-white/10 dark:bg-black"
+              className="relative z-10 mt-1 flex items-center gap-1 rounded-full border border-black/5 bg-black text-white px-3 py-1 shadow-[0_4px_16px_rgba(0,0,0,0.10)] backdrop-blur-xl transition-transform duration-150 hover:scale-[1.03] active:scale-95 dark:border-white/10 dark:bg-black"
             >
               <span
                 title={handle(other)}
@@ -1483,6 +1494,8 @@ export default function ChatWindow({
           const prev = visible[i - 1];
           const next = visible[i + 1];
           const mine = m.sender_id === user.id;
+          // Chat bubble style this message was sent with (null = default blue).
+          const look = bubbleLook(m.bubble_style);
           const cd = new Date(m.created_at);
           const id = dbId(m);
           const isSelected = selectMode && selected.has(id);
@@ -1603,10 +1616,15 @@ export default function ChatWindow({
                     onClick={
                       mine && m.failed ? () => retry(m) : undefined
                     }
-                    className={`select-none whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-[15px] leading-snug transition-[transform,opacity] duration-200 [-webkit-touch-callout:none] ${
-                      mine
-                        ? `bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.30)] ${endGroup ? "rounded-br-sm" : ""}`
-                        : `border border-black/5 bg-white/85 text-[#1D1D1F] shadow-[0_2px_10px_rgba(0,0,0,0.05)] backdrop-blur-md dark:border-white/10 dark:bg-[#1c1f24]/80 dark:text-white ${endGroup ? "rounded-bl-sm" : ""}`
+                    style={look?.style}
+                    className={`select-none whitespace-pre-wrap break-words rounded-2xl text-[15px] leading-snug transition-[transform,opacity] duration-200 [-webkit-touch-callout:none] ${
+                      look
+                        ? look.className
+                        : `px-3.5 py-2 ${
+                            mine
+                              ? `bg-gradient-to-b from-[#1A88FF] to-[#007AFF] text-white shadow-[0_2px_10px_rgba(0,122,255,0.30)] ${endGroup ? "rounded-br-sm" : ""}`
+                              : `border border-black/5 bg-white/85 text-[#1D1D1F] shadow-[0_2px_10px_rgba(0,0,0,0.05)] backdrop-blur-md dark:border-white/10 dark:bg-[#1c1f24]/80 dark:text-white ${endGroup ? "rounded-bl-sm" : ""}`
+                          }`
                     } ${m.pending && !m.failed ? "opacity-70" : ""} ${
                       m.failed ? "cursor-pointer ring-1 ring-red-400" : ""
                     } ${pressId === id ? "scale-[0.97]" : ""} ${
@@ -2189,6 +2207,15 @@ export default function ChatWindow({
             Cancel
           </button>
         </Sheet>
+      )}
+
+      {bubbleOpen && (
+        <BubbleStyleModal
+          userId={user.id}
+          current={user.bubble_style ?? null}
+          onClose={() => setBubbleOpen(false)}
+          onSaved={(key) => onBubbleSaved?.(key)}
+        />
       )}
 
       {themeOpen && (
