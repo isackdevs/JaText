@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import kotlinx.coroutines.delay
@@ -251,18 +252,17 @@ class VoiceRecorder(private val context: Context) {
     }
 }
 
-private val VoicePurple = Color(0xFF8450FC)
-
 /** Dot sizes for the waveform. The same voice note always gets the same dots. */
 private fun voiceBars(seed: String): FloatArray {
     val rnd = java.util.Random(seed.hashCode().toLong())
-    return FloatArray(36) { 0.2f + 0.8f * rnd.nextFloat() }
+    return FloatArray(24) { 0.2f + 0.8f * rnd.nextFloat() }
 }
 
 /**
- * Voice note pill, copied from the reference: purple capsule, white play disc, a dotted
- * waveform and the time. Tap or drag the waveform to move through the note. Progress glides
- * while it plays. Right-click or hold still opens Transcribe on the bubble.
+ * Voice note pill. Its colours come from the chat bubble it sits in: a tint of the blue
+ * bubble for my notes, a tint of the grey bubble for theirs. Tap or drag the waveform to
+ * move through the note. Progress glides while it plays. Right-click or hold still opens
+ * Transcribe on the bubble.
  */
 @Composable
 fun VoiceNotePlayer(url: String, duration: Double?, mine: Boolean) {
@@ -274,6 +274,15 @@ fun VoiceNotePlayer(url: String, duration: Double?, mine: Boolean) {
     var widthPx by remember(url) { mutableFloatStateOf(1f) }
     val bars = remember(url) { voiceBars(url) }
     val player = remember(url) { MediaPlayer() }
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val ink = if (mine) Color.White else MaterialTheme.colorScheme.onSurface
+    val pillFill = when {
+        mine -> Color.White.copy(alpha = 0.16f)
+        dark -> Color.White.copy(alpha = 0.08f)
+        else -> Color.Black.copy(alpha = 0.05f)
+    }
+    val discFill = if (mine) Color.White else Blue
+    val discIcon = if (mine) Blue else Color.White
 
     DisposableEffect(url) {
         runCatching {
@@ -324,7 +333,7 @@ fun VoiceNotePlayer(url: String, duration: Double?, mine: Boolean) {
             .width(200.dp)
             .height(44.dp)
             .clip(CircleShape)
-            .background(VoicePurple)
+            .background(pillFill)
             .padding(start = 6.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -332,7 +341,7 @@ fun VoiceNotePlayer(url: String, duration: Double?, mine: Boolean) {
             Modifier
                 .size(32.dp)
                 .clip(CircleShape)
-                .background(Color.White)
+                .background(discFill)
                 .clickable(enabled = ready) {
                     if (playing) {
                         runCatching { player.pause() }
@@ -347,7 +356,7 @@ fun VoiceNotePlayer(url: String, duration: Double?, mine: Boolean) {
             Icon(
                 if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                 contentDescription = if (playing) "Pause" else "Play",
-                tint = VoicePurple,
+                tint = discIcon,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -378,7 +387,7 @@ fun VoiceNotePlayer(url: String, duration: Double?, mine: Boolean) {
             for (i in 0 until n) {
                 val played = (i + 0.5f) / n <= shownFrac
                 drawCircle(
-                    color = Color.White.copy(alpha = if (played) 1f else 0.45f),
+                    color = ink.copy(alpha = if (played) 1f else 0.35f),
                     radius = (1.6f + 1.4f * bars[i]).dp.toPx(),
                     center = Offset(step * i + step / 2f, cy),
                 )
@@ -387,7 +396,7 @@ fun VoiceNotePlayer(url: String, duration: Double?, mine: Boolean) {
         Spacer(Modifier.width(8.dp))
         Text(
             mmss(shownMs / 1000.0),
-            color = Color.White,
+            color = ink,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,

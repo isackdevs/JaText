@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
 
-const BARS = 36;
-const PURPLE = "#8450FC";
+const BARS = 26;
+const BLUE = "#007AFF";
 
 /** Dot sizes for the waveform. The same voice note always gets the same dots. */
 function waveBars(seed: string): number[] {
@@ -22,11 +22,19 @@ function clock(seconds: number): string {
 }
 
 /**
- * Voice note pill, copied from the reference: purple capsule, white play disc, a dotted
- * waveform and the time. Click or drag the waveform to move through the note. Progress
- * glides while it plays (animation frames, not timer jumps).
+ * Voice note pill. Its colours come from the chat bubble it sits in: a tint of the
+ * blue bubble for my notes, a tint of the grey bubble for theirs. Tap or drag the
+ * dotted waveform to move through the note; progress glides while it plays.
  */
-export default function VoiceNote({ src, duration }: { src: string; duration?: number }) {
+export default function VoiceNote({
+  src,
+  duration,
+  mine,
+}: {
+  src: string;
+  duration?: number;
+  mine: boolean;
+}) {
   const audio = useMemo(() => (typeof window === "undefined" ? null : new Audio(src)), [src]);
   const wave = useRef<HTMLDivElement>(null);
   const bars = useMemo(() => waveBars(src), [src]);
@@ -97,19 +105,29 @@ export default function VoiceNote({ src, duration }: { src: string; duration?: n
 
   return (
     <div
-      className="flex h-11 w-[200px] max-w-full select-none items-center gap-2 rounded-full pl-1.5 pr-3 text-white"
-      style={{ background: PURPLE }}
+      className={`flex h-11 w-[200px] max-w-full select-none items-center gap-2 overflow-hidden rounded-full pl-1.5 pr-3 ${
+        mine
+          ? "bg-white/15 text-white"
+          : "bg-black/5 text-[#1D1D1F] dark:bg-white/10 dark:text-white"
+      }`}
     >
       <button
         type="button"
         onClick={toggle}
         aria-label={playing ? "Pause" : "Play"}
-        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white transition-transform duration-150 hover:scale-105 active:scale-95"
+        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-transform duration-150 hover:scale-105 active:scale-95 ${
+          mine ? "bg-white" : "bg-[#007AFF]"
+        }`}
       >
         {playing ? (
-          <Pause size={15} fill={PURPLE} stroke={PURPLE} />
+          <Pause size={15} fill={mine ? BLUE : "#fff"} stroke={mine ? BLUE : "#fff"} />
         ) : (
-          <Play size={15} fill={PURPLE} stroke={PURPLE} className="translate-x-px" />
+          <Play
+            size={15}
+            fill={mine ? BLUE : "#fff"}
+            stroke={mine ? BLUE : "#fff"}
+            className="translate-x-px"
+          />
         )}
       </button>
       <div
@@ -120,7 +138,7 @@ export default function VoiceNote({ src, duration }: { src: string; duration?: n
         aria-valuemax={Math.round(total)}
         aria-valuenow={Math.round(shown)}
         tabIndex={0}
-        className="flex h-8 min-w-0 flex-1 cursor-pointer items-center justify-between touch-none"
+        className="flex h-8 min-w-0 flex-1 cursor-pointer touch-none items-center justify-between overflow-hidden"
         onPointerDown={(e) => {
           e.currentTarget.setPointerCapture(e.pointerId);
           const f = fracAt(e.clientX);
@@ -146,12 +164,12 @@ export default function VoiceNote({ src, duration }: { src: string; duration?: n
       >
         {bars.map((b, i) => {
           const played = (i + 0.5) / BARS <= progress;
-          const d = 2.6 + 2.8 * b;
+          const d = 2 + 2 * b;
           return (
             <span
               key={i}
-              className="shrink-0 rounded-full bg-white transition-opacity duration-150"
-              style={{ width: d, height: d, opacity: played ? 1 : 0.45 }}
+              className="shrink-0 rounded-full bg-current transition-opacity duration-150"
+              style={{ width: d, height: d, opacity: played ? 1 : 0.35 }}
             />
           );
         })}
