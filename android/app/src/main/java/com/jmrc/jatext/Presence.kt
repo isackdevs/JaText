@@ -102,13 +102,15 @@ object PresenceControl {
                         .distinctUntilChanged()
                         .collectLatest { online ->
                             if (online) {
-                                fun announce() = runCatching {
-                                    ch.track(
-                                        buildJsonObject {
-                                            put("user_id", uid)
-                                            put("online_at", java.time.Instant.now().toString())
-                                        },
-                                    )
+                                suspend fun announce() {
+                                    runCatching {
+                                        ch.track(
+                                            buildJsonObject {
+                                                put("user_id", uid)
+                                                put("online_at", java.time.Instant.now().toString())
+                                            },
+                                        )
+                                    }
                                 }
                                 announce()
                                 refresh()
