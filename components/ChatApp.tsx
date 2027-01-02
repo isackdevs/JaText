@@ -562,6 +562,7 @@ export default function ChatApp() {
                 prev.map((c) => (c.id === id ? { ...c, theme_key: key, theme_url: url } : c))
               )
             }
+            onBubbleSaved={(key) => setUser((u) => (u ? { ...u, bubble_style: key } : u))}
             onRemoved={(id) => {
               setConversations((prev) => prev.filter((c) => c.id !== id));
               select(null);

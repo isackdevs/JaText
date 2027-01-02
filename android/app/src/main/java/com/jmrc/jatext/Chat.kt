@@ -304,6 +304,7 @@ fun ChatScreen(
     var reportOpen by remember(conv.id) { mutableStateOf(false) }
     // Chat theme pop-up. themePick is the selection while it is open (null = saved theme).
     var themeOpen by remember(conv.id) { mutableStateOf(false) }
+    var bubbleOpen by remember(conv.id) { mutableStateOf(false) }
     var themePick by remember(conv.id) { mutableStateOf<ThemePick?>(null) }
     val liveConv = vm.convs.firstOrNull { it.id == conv.id } ?: conv
     val savedTheme = ThemePick(liveConv.themeKey, liveConv.themeUrl)
@@ -1326,7 +1327,16 @@ fun ChatScreen(
                         themeOpen = true
                     },
                 ),
-                ChatMenuItem(label = "Chat bubble", icon = Icons.Filled.Info, soon = true, danger = false, run = {}),
+                ChatMenuItem(
+                    label = "Chat bubble",
+                    icon = Icons.Filled.Info,
+                    soon = false,
+                    danger = false,
+                    run = {
+                        actionsOpen = false
+                        bubbleOpen = true
+                    },
+                ),
                 ChatMenuItem(
                     label = "Close chat",
                     icon = Icons.Filled.Close,
@@ -1857,6 +1867,15 @@ fun ChatScreen(
         }
     }
 
+    if (bubbleOpen) {
+        BubbleStyleDialog(
+            userId = me.id,
+            current = me.bubble_style,
+            dark = dark,
+            onSaved = { key -> vm.updateMe(me.copy(bubble_style = key)) },
+            onClose = { bubbleOpen = false },
+        )
+    }
     if (searchOpen) {
         ChatSearchDialog(
             messages = rev,

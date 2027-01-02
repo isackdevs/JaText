@@ -41,6 +41,7 @@ import {
   type Attachment,
 } from "@/components/attachments";
 import ChatThemeModal from "@/components/ChatThemeModal";
+import BubbleStyleModal from "@/components/BubbleStyleModal";
 import { transcribeVoiceNote } from "@/components/transcribe";
 import { isChatThemeKey, themeBackground, useIsWide, type ChatThemeKey, type ThemePick } from "@/utils/chatThemes";
 import Avatar from "@/components/Avatar";
@@ -132,6 +133,7 @@ export default function ChatWindow({
   onOpenChat,
   onRemoved,
   onThemeChanged,
+  onBubbleSaved,
 }: {
   user: UserInfo;
   conversation: Conversation;
@@ -144,6 +146,8 @@ export default function ChatWindow({
   onRemoved: (id: string) => void;
   /** Called after this chat's theme is saved, so the list and the chat stay in step. */
   onThemeChanged: (id: string, key: ChatThemeKey, url: string | null) => void;
+  /** Called after my chat bubble style is saved, so the sent messages use it. */
+  onBubbleSaved?: (key: string | null) => void;
 }) {
   const supabase = useMemo(() => createClient(), []);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -228,6 +232,7 @@ export default function ChatWindow({
   const [searchOpen, setSearchOpen] = useState(false);
   // Chat theme pop-up. themePick is the selection while it is open (null = saved theme).
   const [themeOpen, setThemeOpen] = useState(false);
+  const [bubbleOpen, setBubbleOpen] = useState(false);
   const [themePick, setThemePick] = useState<ThemePick | null>(null);
   const wide = useIsWide();
   const savedKey = isChatThemeKey(conversation.theme_key) ? conversation.theme_key : "default";
@@ -1343,7 +1348,7 @@ export default function ChatWindow({
     { key: "search", label: "Search", icon: <Search size={16} />, run: () => { closeActions(); setSearchOpen(true); } },
     { key: "select", label: "Select messages", icon: <CheckSquare size={16} />, run: () => { closeActions(); setSelectMode(true); setSelected(new Set()); } },
     { key: "theme", label: "Chat theme", run: () => { closeActions(); setThemeOpen(true); } },
-    { key: "bubble", label: "Chat bubble", soon: true, run: () => {} },
+    { key: "bubble", label: "Chat bubble", run: () => { closeActions(); setBubbleOpen(true); } },
     { key: "close", label: "Close chat", icon: <X size={16} />, run: () => { closeActions(); goBack(); } },
     { key: "report", label: "Report", icon: <Flag size={16} />, run: () => { closeActions(); setReportOpen(true); } },
     { key: "block", label: blockedByMe ? "Unblock" : "Block", icon: <Ban size={16} />, run: () => { closeActions(); void toggleBlock(); } },
@@ -2202,6 +2207,15 @@ export default function ChatWindow({
             Cancel
           </button>
         </Sheet>
+      )}
+
+      {bubbleOpen && (
+        <BubbleStyleModal
+          userId={user.id}
+          current={user.bubble_style ?? null}
+          onClose={() => setBubbleOpen(false)}
+          onSaved={(key) => onBubbleSaved?.(key)}
+        />
       )}
 
       {themeOpen && (
